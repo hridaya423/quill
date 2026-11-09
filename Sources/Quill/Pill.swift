@@ -139,12 +139,12 @@ struct Pill: View {
                 .contentTransition(.numericText())
             if pending > 1 { HStack(spacing: 0) {
                 Button { ws.step(false) } label: { Image(systemName: "chevron.left").frame(width: 22, height: 22).contentShape(Rectangle()) }
-                    .help("Previous change (⌘[)")
+                    .help("Previous change (⌘[)").accessibilityLabel("Previous change")
                 Text(index.map { "\($0 + 1) of \(pending)" } ?? "")
                     .font(.system(size: 11.5).monospacedDigit()).foregroundStyle(Color.soft)
                     .frame(minWidth: index == nil ? 0 : 40)
                 Button { ws.step(true) } label: { Image(systemName: "chevron.right").frame(width: 22, height: 22).contentShape(Rectangle()) }
-                    .help("Next change (⌘])")
+                    .help("Next change (⌘])").accessibilityLabel("Next change")
             }
             .font(.system(size: 11, weight: .semibold))
             .foregroundStyle(Color.soft)
@@ -227,7 +227,7 @@ struct Pill: View {
             }
             Button { ws.phase = .idle } label: { Image(systemName: "xmark").font(.system(size: 10, weight: .semibold)) }
                 .buttonStyle(.plain).foregroundStyle(Color.soft)
-                .help("Dismiss (esc)")
+                .help("Dismiss (esc)").accessibilityLabel("Dismiss")
         }
     }
 
@@ -239,7 +239,7 @@ struct Pill: View {
                 Button { ws.phase = .idle } label: { Image(systemName: "xmark").font(.system(size: 10, weight: .semibold)) }
                     .buttonStyle(.plain).foregroundStyle(Color.soft).padding(.top, 5)
                     .opacity(hovering ? 1 : 0.4)
-                    .help("Dismiss")
+                    .help("Dismiss").accessibilityLabel("Dismiss")
             }
             if !ws.sources.isEmpty { Sources(ws: ws).padding(.leading, 19) }
             if pending > 0 { reviewRow.padding(.leading, 19) }
@@ -382,7 +382,7 @@ struct Pill: View {
 
     private func dismiss(after seconds: Double) async {
         try? await Task.sleep(for: .seconds(seconds))
-        while hovering { try? await Task.sleep(for: .milliseconds(300)) }
+        while hovering, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(300)) }
         guard !Task.isCancelled else { return }
         withAnimation(morph) { ws.phase = .idle }
     }

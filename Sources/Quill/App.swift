@@ -101,6 +101,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let self else { return }
             self.desks.removeAll { $0 === gone }
             if !self.terminating { self.remember() }
+            if self.desks.isEmpty { self.settings?.close() }
         }
         desks.append(made)
         made.window.makeKeyAndOrderFront(nil)
@@ -516,12 +517,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func welcome() {
-        let url = ws.vault.appending(path: "Welcome.md")
+        let home = desks.first { $0.ws.home } ?? open(root: Self.homeVault, home: true)
+        let url = home.ws.vault.appending(path: "Welcome.md")
         if !FileManager.default.fileExists(atPath: url.path) {
-            seed(ws.vault)
-            ws.refresh()
+            seed(home.ws.vault)
+            home.ws.refresh()
         }
-        ws.open(url)
+        home.window.makeKeyAndOrderFront(nil)
+        home.ws.open(url)
     }
 
     @objc private func openFolder() {
@@ -560,6 +563,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        guard !desks.isEmpty else { return false }
         switch item.action {
         case #selector(guided): item.state = ws.mode == .guided ? .on : .off
         case #selector(notesMode): item.state = ws.mode == .notes ? .on : .off
@@ -648,6 +652,7 @@ final class Desk: NSObject, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
+        editor.teardown()
         ws.quit()
         onClose?(self)
     }
@@ -702,6 +707,7 @@ final class EditorController: NSViewController {
     private var hovered: Int?
     private var overCard = false
     private var monitor: Any?
+    private var observer: NSObjectProtocol?
     private var holding = false
     private var toggled = false
     private var chord = false
@@ -938,8 +944,15 @@ final class EditorController: NSViewController {
         }
     }
 
+    func teardown() {
+        if let monitor { NSEvent.removeMonitor(monitor) }
+        if let observer { NotificationCenter.default.removeObserver(observer) }
+        monitor = nil
+        observer = nil
+    }
+
     private func listen() {
-        NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
+        observer = NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, self.holding, !self.toggled else { return }
                 self.holding = false
@@ -1133,7 +1146,7 @@ struct Sidebar: View {
                     Keycap("⌘P")
                 } else {
                     Button { query = "" } label: { Image(systemName: "xmark.circle.fill").font(.system(size: 11)) }
-                        .buttonStyle(.plain).foregroundStyle(Color.soft)
+                        .buttonStyle(.plain).foregroundStyle(Color.soft).accessibilityLabel("Clear search")
                 }
             }
             .padding(.horizontal, 9)
