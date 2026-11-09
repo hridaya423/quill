@@ -2,6 +2,7 @@
 import '../styles/site.css';
 import { description } from '../data/site';
 const { title = 'Quill. A little room for your own words.', summary = description } = Astro.props;
+const canonical = new URL(Astro.url.pathname, Astro.site);
 ---
 <!doctype html>
 <html lang="en">
@@ -13,9 +14,11 @@ const { title = 'Quill. A little room for your own words.', summary = descriptio
     <meta property="og:title" content={title} />
     <meta property="og:description" content={summary} />
     <meta property="og:type" content="website" />
-    <meta property="og:image" content="/og.png" />
+    <meta property="og:url" content={canonical} />
+    <meta property="og:image" content={new URL('/og.png', Astro.site)} />
     <meta name="twitter:card" content="summary_large_image" />
-    <link rel="icon" type="image/svg+xml" href="/brand/mark.svg" />
+    <link rel="canonical" href={canonical} />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="apple-touch-icon" href="/brand/icon.png" />
     <title>{title}</title>
   </head>
