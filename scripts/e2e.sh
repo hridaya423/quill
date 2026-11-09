@@ -7,7 +7,6 @@ seconds="${3:-40}"
 vault="$out/vault"
 rm -rf "$out"; mkdir -p "$vault" "$out/frames"
 cp scripts/fixtures/pitch.md "$vault/pitch.md"
-pkill -x Quill 2>/dev/null || true
 suite=app.quill.e2e
 defaults delete "$suite" >/dev/null 2>&1 || true
 defaults write "$suite" mode "${QUILL_MODE:-guided}"
@@ -17,32 +16,36 @@ defaults write "$suite" spoke -bool true
 [ -n "${QUILL_MODEL:-}" ] && defaults write "$suite" "model.${QUILL_AGENT:-claude}" "$QUILL_MODEL"
 mkdir -p "$out/support"
 sleep 0.5
-open -n build/Quill.app --env QUILL_VAULT="$PWD/$vault" --env QUILL_DEFAULTS="$suite" --env QUILL_SUPPORT="$PWD/$out/support" \
-  ${ANTHROPIC_API_KEY:+--env ANTHROPIC_API_KEY="$ANTHROPIC_API_KEY"}
+QUILL_VAULT="$PWD/$vault" QUILL_DEFAULTS="$suite" QUILL_SUPPORT="$PWD/$out/support" build/Quill.app/Contents/MacOS/Quill >"$out/app.log" 2>&1 &
+pid=$!
+trap 'kill "$pid" 2>/dev/null || true' EXIT
 sleep 4
 
 front() {
-  osascript -e 'tell application "System Events" to set frontmost of (first process whose name is "Quill") to true' >/dev/null
+  osascript -e 'on run argv' -e 'tell application "System Events" to set frontmost of (first process whose unix id is (item 1 of argv as integer)) to true' -e 'end run' "$pid" >/dev/null
   sleep 0.3
-  [ "$(osascript -e 'tell application "System Events" to get name of first process whose frontmost is true')" = "Quill" ] || { echo "Quill is not frontmost; refusing to send keys" >&2; exit 1; }
+  [ "$(osascript -e 'tell application "System Events" to get unix id of first process whose frontmost is true')" = "$pid" ] || { echo "Quill is not frontmost; refusing to send keys" >&2; exit 1; }
+}
+send() {
+  osascript -e 'on run argv' -e 'tell application "System Events" to keystroke (item 1 of argv)' -e 'end run' "$1"
 }
 window() {
   swift -e 'import CoreGraphics
-for w in CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as! [[String: Any]] where (w["kCGWindowOwnerName"] as? String) == "Quill" { print(w["kCGWindowNumber"]!); break }' 2>/dev/null
+for w in CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as! [[String: Any]] where (w["kCGWindowOwnerPID"] as? Int) == Int(CommandLine.arguments[1]) { print(w["kCGWindowNumber"]!); break }' "$pid" 2>/dev/null
 }
 
 front
 id=$(window)
 osascript -e 'tell application "System Events" to keystroke "k" using command down'
 sleep 0.4
-osascript -e "tell application \"System Events\" to keystroke \"$request\""
+send "$request"
 screencapture -x -o -l "$id" "$out/command.png"
 osascript -e 'tell application "System Events" to key code 36'
 if [ -n "${TYPE_DURING:-}" ]; then
   sleep 1.2
   front
   osascript -e 'tell application "System Events" to key code 125 using command down'
-  osascript -e "tell application \"System Events\" to keystroke \"$TYPE_DURING\""
+  send "$TYPE_DURING"
 fi
 start=$(date +%s); i=0
 while [ $(( $(date +%s) - start )) -lt "$seconds" ]; do
