@@ -197,3 +197,39 @@ struct PeerTests {
         } throws: { ($0 as? AgentError)?.recovery == .another }
     }
 }
+
+final class Silent: URLProtocol, @unchecked Sendable {
+    nonisolated(unsafe) static var asked = false
+    nonisolated(unsafe) static var stopped = false
+
+    override class func canInit(with request: URLRequest) -> Bool { request.url?.host == "chat.quill.test" }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() { Self.stopped = true }
+
+    override func startLoading() {
+        guard request.url?.path.hasSuffix("/models") == true else {
+            Self.asked = true
+            return
+        }
+        let ok = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "application/json"])!
+        client?.urlProtocol(self, didReceive: ok, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(#"{"data": [{"id": "chat-model"}]}"#.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+}
+
+@MainActor
+@Test(.timeLimit(.minutes(1))) func anAPIRequestStopsBeforeItsFirstByte() async throws {
+    URLProtocol.registerClass(Silent.self)
+    defer { URLProtocol.unregisterClass(Silent.self) }
+    let agent = ChatAgent(id: "api", base: "https://chat.quill.test/v1", effort: false, preferred: nil)
+    var threw = false
+    Task {
+        do { try await agent.send("hi", file: nil, base: "", links: []) { _ in } } catch { threw = true }
+    }
+    try await until(10) { Silent.asked }
+    agent.cancel()
+    try await until(5) { threw }
+    #expect(threw)
+    #expect(Silent.stopped)
+}
