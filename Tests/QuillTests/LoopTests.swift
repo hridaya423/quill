@@ -175,6 +175,17 @@ struct LoopTests {
         #expect(try String(contentsOf: note, encoding: .utf8).contains("We build a tool that helps"))
     }
 
+    @Test(.enabled(if: support != nil)) func theTimingLogFollowsTheSupportFolder() async throws {
+        let agent = ScriptedAgent([{ $0.replacingOccurrences(of: "We are basically trying to kind of build a tool that maybe helps", with: "We build a tool that helps") }])
+        let (ws, _, _) = try await setup(agent)
+        defer { ws.quit() }
+        let marker = "timing \(UUID().uuidString)"
+        ws.ask(marker)
+        await settle(ws)
+        let log = (try? String(contentsOf: Ledger.dir.appending(path: "turns.tsv"), encoding: .utf8)) ?? ""
+        #expect(log.contains(marker))
+    }
+
     @Test(.enabled(if: support != nil)) func twoWindowsWithTheSameNoteNameNeverShareAWorkingCopy() async throws {
         let base = FileManager.default.temporaryDirectory.appending(path: "quill-two-\(UUID().uuidString)")
         var opened: [(Workspace, Page, ScriptedAgent, URL)] = []

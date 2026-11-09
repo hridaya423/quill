@@ -67,4 +67,4 @@ if cmp -s scripts/fixtures/pitch.md "$out/pending.md"; then echo "--- vault unto
 echo "--- after keep all"; cat "$out/after.md"
 if cmp -s scripts/fixtures/pitch.md "$out/undone.md"; then echo "--- two undos restored the original exactly"; else echo "--- undo did NOT restore the original"; diff scripts/fixtures/pitch.md "$out/undone.md" || true; fi
 cat "$out/support/turns.jsonl" 2>/dev/null | tail -1 | cut -c1-400
-tail -1 "$HOME/Library/Logs/Quill/turns.tsv"
+tail -1 "$out/support/turns.tsv"

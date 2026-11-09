@@ -327,10 +327,13 @@ final class Workspace {
 
     func open(_ url: URL) {
         guard url != current else { return }
+        guard let text = try? String(contentsOf: url, encoding: .utf8) else {
+            fail("Quill couldn't read \(url.lastPathComponent) as UTF-8 text, so it left the file alone.")
+            return
+        }
         endTurn()
         leave()
         margin = []
-        let text = (try? String(contentsOf: url, encoding: .utf8)) ?? ""
         current = url
         if url.path.hasPrefix(vault.path + "/") {
             if home { Prefs.last = url.path } else { Prefs.setLast(url.path, in: vault.path) }
@@ -429,7 +432,7 @@ final class Workspace {
     }
 
     func reveal(_ url: URL) {
-        if url.pathExtension.lowercased() == "md", url.path.hasPrefix(vault.path) { return open(url) }
+        if url.pathExtension.lowercased() == "md", url.path.hasPrefix(vault.path + "/") { return open(url) }
         var folder: ObjCBool = false
         FileManager.default.fileExists(atPath: url.path, isDirectory: &folder)
         if folder.boolValue { NSWorkspace.shared.activateFileViewerSelecting([url]) } else { NSWorkspace.shared.open(url) }
@@ -443,7 +446,8 @@ final class Workspace {
             ?? notes.first(where: { $0.url.path.lowercased().hasSuffix("/" + path.lowercased() + ".md") }) {
             return open(note.url)
         }
-        let url = vault.appending(path: path.replacingOccurrences(of: ":", with: "-") + ".md")
+        let url = vault.appending(path: path.replacingOccurrences(of: ":", with: "-") + ".md").standardizedFileURL
+        guard url.path.hasPrefix(vault.standardizedFileURL.path + "/") else { return }
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? "# \(url.deletingPathExtension().lastPathComponent)\n\n".write(to: url, atomically: true, encoding: .utf8)
         notes.insert(Note(url: url, modified: .now), at: 0)
@@ -462,7 +466,7 @@ final class Workspace {
             try FileManager.default.moveItem(at: note.url, to: target)
             if current == note.url {
                 current = target
-                Prefs.last = target.path
+                if home { Prefs.last = target.path } else { Prefs.setLast(target.path, in: vault.path) }
                 transcript[target] = transcript.removeValue(forKey: note.url)
             }
             notes = notes.map { $0.url == note.url ? Note(url: target, modified: $0.modified) : $0 }
@@ -1014,10 +1018,12 @@ final class Workspace {
 
 enum Log {
     static func turn(words: String, agent: String, total: Double, firstChange: Double?) {
-        let dir = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask)[0].appending(path: "Logs/Quill")
+        let dir = ProcessInfo.processInfo.environment["QUILL_SUPPORT"] == nil
+            ? FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask)[0].appending(path: "Logs/Quill")
+            : Ledger.dir
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let file = dir.appending(path: "turns.tsv")
-        let line = "\(ISO8601DateFormatter().string(from: Date()))\t\(agent)\t\(String(format: "%.2f", total))\t\(firstChange.map { String(format: "%.2f", $0) } ?? "-")\t\(words.replacingOccurrences(of: "\t", with: " "))\n"
+        let line = "\(ISO8601DateFormatter().string(from: Date()))\t\(agent)\t\(String(format: "%.2f", total))\t\(firstChange.map { String(format: "%.2f", $0) } ?? "-")\t\(words.replacingOccurrences(of: "\t", with: " ").replacingOccurrences(of: "\n", with: " "))\n"
         if let h = try? FileHandle(forWritingTo: file) {
             _ = try? h.seekToEnd()
             h.write(Data(line.utf8))
