@@ -128,11 +128,17 @@ final class Toolbox {
         var folder: ObjCBool = false
         guard FileManager.default.fileExists(atPath: url.path, isDirectory: &folder) else { return "Nothing exists at \(url.path)." }
         if folder.boolValue { return list(url) }
-        guard let data = try? Data(contentsOf: url), !data.prefix(4096).contains(0), let text = String(data: data, encoding: .utf8) else {
-            return "\(url.lastPathComponent) isn't a text file."
-        }
         let limit = 60_000
-        return text.count > limit ? String(text.prefix(limit)) + "\n[cut at \(limit) characters of \(text.count)]" : text
+        let cap = limit * 4
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return "\(url.lastPathComponent) isn't a text file." }
+        let data = (try? handle.read(upToCount: cap + 1)) ?? Data()
+        try? handle.close()
+        guard !data.prefix(4096).contains(0) else { return "\(url.lastPathComponent) isn't a text file." }
+        if data.count <= cap {
+            guard let text = String(data: data, encoding: .utf8) else { return "\(url.lastPathComponent) isn't a text file." }
+            return text.count > limit ? String(text.prefix(limit)) + "\n[cut at \(limit) characters of \(text.count)]" : text
+        }
+        return String(String(decoding: data.prefix(cap), as: UTF8.self).prefix(limit)) + "\n[cut at \(limit) characters of a larger file]"
     }
 
     static func list(_ url: URL) -> String {

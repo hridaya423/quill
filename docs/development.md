@@ -38,7 +38,7 @@ The script signs the app, builds `build/Quill.dmg`, sends the DMG to Apple for n
 | Variable | Default | Meaning |
 |---|---|---|
 | `QUILL_VAULT` | `~/Quill` | The notes folder |
-| `QUILL_SUPPORT` | `~/Library/Application Support/Quill` | Working copies, the request ledger, and the practice note |
+| `QUILL_SUPPORT` | `~/Library/Application Support/Quill` | Working copies, the request ledger, the turn timing log, and the practice note |
 | `QUILL_DEFAULTS` | standard defaults | A separate defaults suite |
 | `QUILL_API_URL` | none | The URL for the Your API co-writer |
 | `QUILL_API_KEY` | none | The key for the Your API co-writer, when the Keychain has none |

@@ -78,12 +78,20 @@ final class VoiceKeeper {
     }
 
     nonisolated static func corpus(_ folders: [URL]) -> [String] {
-        folders.flatMap { folder in
-            (FileManager.default.enumerator(at: folder, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles, .skipsPackageDescendants])?
-                .compactMap { $0 as? URL } ?? [])
-                .filter { $0.pathExtension.lowercased() == "md" && !$0.lastPathComponent.contains("excalidraw") && $0.lastPathComponent != "Voice.md" }
-                .compactMap { try? String(contentsOf: $0, encoding: .utf8) }
+        var found: [String] = []
+        for folder in folders {
+            let walker = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles, .skipsPackageDescendants])
+            while let url = walker?.nextObject() as? URL {
+                if Workspace.skipped.contains(url.lastPathComponent) {
+                    walker?.skipDescendants()
+                    continue
+                }
+                guard url.pathExtension.lowercased() == "md", !url.lastPathComponent.contains("excalidraw"), url.lastPathComponent != "Voice.md",
+                      let text = try? String(contentsOf: url, encoding: .utf8) else { continue }
+                found.append(text)
+            }
         }
+        return found
     }
 
     func measure(_ folders: [URL]) async -> Fingerprint {
