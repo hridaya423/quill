@@ -300,4 +300,183 @@ struct LoopTests {
         #expect(saved.contains("lose days"))
         #expect(saved == text.text)
     }
+
+    final class Stubborn: ScriptedAgent {
+        var waits: [Duration] = []
+
+        override func cancel() {}
+
+        override func send(_ prompt: String, file: URL?, base: String, links: [URL], events: @escaping @MainActor (AgentEvent) -> Void) async throws {
+            prompts.append(prompt)
+            let wait = waits.removeFirst(), edit = edits.removeFirst()
+            await Task.detached { try? await Task.sleep(for: wait) }.value
+            if let file, let text = try? String(contentsOf: file, encoding: .utf8) { try? edit(text).write(to: file, atomically: true, encoding: .utf8) }
+            await Task.detached { try? await Task.sleep(for: .milliseconds(700)) }.value
+            events(.text(reply))
+        }
+    }
+
+    @Test(.enabled(if: support != nil)) func aStoppedRequestNeverLandsInTheNextOne() async throws {
+        let agent = Stubborn([
+            { $0.replacingOccurrences(of: "Writers lose hours", with: "OLD writers lose hours") },
+            { $0.replacingOccurrences(of: "basically ", with: "") },
+        ])
+        agent.waits = [.milliseconds(300), .zero]
+        let (ws, text, _) = try await setup(agent)
+        defer { ws.quit() }
+        ws.ask("first")
+        await until { agent.prompts.count == 1 }
+        ws.cancelTurn()
+        ws.ask("second")
+        await settle(ws)
+        #expect(agent.prompts.count == 2)
+        #expect(!text.text.contains("basically"))
+        #expect(!text.text.contains("OLD"))
+        #expect(ws.review.hunks.allSatisfy { !$0.new.contains("OLD") })
+    }
+
+    final class Deaf: ScriptedAgent {
+        override func cancel() {}
+    }
+
+    @Test(.enabled(if: support != nil)) func stopEndsARequestStillWaitingForItsFirstByte() async throws {
+        let agent = Deaf([{ $0.replacingOccurrences(of: "basically ", with: "") }])
+        agent.pause = .milliseconds(600)
+        let (ws, text, _) = try await setup(agent)
+        defer { ws.quit() }
+        ws.ask("tighten")
+        await until { agent.prompts.count == 1 }
+        ws.cancelTurn()
+        try await Task.sleep(for: .milliseconds(1200))
+        #expect(agent.finished == 0)
+        #expect(text.text == Self.original)
+        #expect(ws.phase == .idle)
+    }
+
+    final class LateBroke: ScriptedAgent {
+        override func cancel() {}
+
+        override func send(_ prompt: String, file: URL?, base: String, links: [URL], events: @escaping @MainActor (AgentEvent) -> Void) async throws {
+            prompts.append(prompt)
+            await Task.detached { try? await Task.sleep(for: .milliseconds(300)) }.value
+            throw NSError(domain: "codex", code: 1, userInfo: [NSLocalizedDescriptionKey: "You’ve hit your usage limit. Upgrade to Pro"])
+        }
+    }
+
+    @Test(.enabled(if: support != nil)) func aStoppedCrewMateStaysOutOfTheNextReply() async throws {
+        let cut: (String) -> String = { $0.replacingOccurrences(of: "basically ", with: "") }
+        let lead = ScriptedAgent([cut, cut])
+        lead.pause = .milliseconds(600)
+        let mate = LateBroke([])
+        let (ws, text, _) = try await setup(lead)
+        defer { ws.quit() }
+        ws.crew = ["codex"]
+        ws.mates["codex"] = mate
+        defer { ws.crew = [] }
+        ws.ask("add a line")
+        await until { mate.prompts.count == 1 }
+        ws.cancelTurn()
+        ws.crew = []
+        ws.ask("cut basically")
+        await settle(ws)
+        #expect(!text.text.contains("basically"))
+        guard case .said(let s) = ws.phase else {
+            Issue.record("no reply: \(ws.phase)")
+            return
+        }
+        #expect(!s.contains("couldn't answer"))
+    }
+
+    final class Failing: ScriptedAgent {
+        var errors: [Error] = []
+
+        override func send(_ prompt: String, file: URL?, base: String, links: [URL], events: @escaping @MainActor (AgentEvent) -> Void) async throws {
+            guard errors.isEmpty else {
+                prompts.append(prompt)
+                throw errors.removeFirst()
+            }
+            try await super.send(prompt, file: file, base: base, links: links, events: events)
+        }
+    }
+
+    @Test(.enabled(if: support != nil)) func aDroppedRequestCanBeSentAgain() async throws {
+        let agent = Failing([{ $0.replacingOccurrences(of: "basically ", with: "") }])
+        agent.errors = [AgentError(message: "The connection dropped. Try again.")]
+        let (ws, text, _) = try await setup(agent)
+        defer { ws.quit() }
+        ws.ask("cut the hedges")
+        await settle(ws)
+        #expect(ws.phase == .failed("The connection dropped. Try again."))
+        #expect(ws.recovery == .retry)
+        ws.recover()
+        await settle(ws)
+        #expect(agent.prompts.count == 2)
+        #expect(agent.prompts.allSatisfy { $0.contains("\"cut the hedges\"") })
+        #expect(!text.text.contains("basically"))
+        #expect(ws.recovery == .none)
+    }
+
+    @Test(.enabled(if: support != nil)) func eachFailureOffersTheStepThatFitsIt() async throws {
+        let agent = Failing([])
+        agent.errors = [failure("Please log in first."), failure("You've hit your usage limit."),
+                        AgentError(message: "Add your API key in Settings.", recovery: .settings), AgentError(message: "Claude declined that one.", recovery: .none)]
+        let (ws, _, _) = try await setup(agent)
+        defer { ws.quit() }
+        var seen: [Recovery] = []
+        for _ in 0..<4 {
+            ws.ask("tighten")
+            await settle(ws)
+            seen.append(ws.recovery)
+        }
+        #expect(ws.fallback != nil)
+        #expect(seen == [.signIn, .another, .settings, .none])
+    }
+
+    @Test(.enabled(if: support != nil)) func onlyLinksTheWriterPointsAtAreRead() async throws {
+        let brief = URL(string: "https://93.184.216.34/brief")!, other = URL(string: "https://nothing.invalid/other")!, asked = URL(string: "https://93.184.216.34/asked")!
+        let linked = "# Lumen\n\nBrief: \(brief.absoluteString)\n\nOther: \(other.absoluteString)\n"
+        let agent = ScriptedAgent([{ $0 }, { $0 }])
+        let (ws, text, note) = try await setup(agent)
+        defer { ws.quit() }
+        try linked.write(to: note, atomically: true, encoding: .utf8)
+        text.load(linked)
+        let doc = text.buffer
+        text.setSelectedRange(NSRange(location: doc.range(of: "Brief").location + 2, length: 0))
+        #expect(ws.reads(for: "use the brief") == Reads(place: "the note", links: [brief]))
+        #expect(ws.reads(for: "and \(asked.absoluteString)").links == [asked, brief])
+        text.setSelectedRange(doc.range(of: "Other: \(other.absoluteString)"))
+        #expect(ws.reads(for: "fix this") == Reads(place: "the selection", links: [other]))
+        #expect(ws.reads(for: "fix this").hosts == ["nothing.invalid"])
+        text.setSelectedRange(NSRange(location: 2, length: 0))
+        #expect(ws.reads(for: "tighten").links.isEmpty)
+
+        Links.cache[brief] = (Links.Page(url: brief, text: "Theme: climate. Teams of four."), .now)
+        defer { Links.cache[brief] = nil }
+        text.setSelectedRange(NSRange(location: doc.range(of: "Brief").location + 2, length: 0))
+        ws.ask("use the brief")
+        await settle(ws)
+        let first = try #require(agent.prompts.first)
+        #expect(first.contains("<source url=\"\(brief.absoluteString)\">\nTheme: climate. Teams of four.\n</source>"))
+        #expect(!first.contains("Quill couldn't open"))
+        #expect(agent.links.first == [brief])
+
+        ws.exclude(brief)
+        #expect(ws.excluded == [brief])
+        ws.ask("use the brief")
+        await settle(ws)
+        #expect(agent.prompts.count == 2)
+        #expect(agent.prompts.last?.contains("<web>") == false)
+        #expect(agent.links.last == [])
+        #expect(ws.excluded.isEmpty)
+    }
+
+    @Test(.enabled(if: support != nil)) func learningOffLeavesTheFolderUnread() async throws {
+        let before = Prefs.learn
+        Prefs.learn = false
+        defer { Prefs.learn = before }
+        let (ws, _, _) = try await setup(ScriptedAgent([]))
+        defer { ws.quit() }
+        try await Task.sleep(for: .milliseconds(600))
+        #expect(!FileManager.default.fileExists(atPath: ws.keeper.url.path))
+    }
 }
