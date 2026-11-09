@@ -1,6 +1,10 @@
 # Progress
 
-## README for reach (2026-11-04, done; uncommitted)
+## Audit (2026-11-09)
+- A full read of the app, the editor, the website, the scripts, and the docs. Findings, plans, and what was left for review are in `plans/README.md`. A UI direction is in `plans/ux-vision.md`.
+- Baseline at `983379e`: `scripts/test.sh` passes 74 app and 64 core tests with a fresh build folder. An old `.build` fails with a missing `metal` path after a Metal toolchain update; `scripts/test.sh --scratch-path <new folder>` or deleting `.build` clears it.
+
+## README for reach (2026-11-04, done)
 - New hook line, a real demo GIF (`.github/assets/demo.gif`, Claude Code on Opus 5.5 via ⌘K "make it direct", wait at 4×), five highlights, co-writer logo strip (`coworkers-{light,dark}.svg`, built from `Sources/Quill/Brand` marks), website and getting-started links, v0.2 features (folder windows, Obsidian syntax, Mermaid), shortcut and co-writer tables folded into `<details>`.
 - Repo description and topics updated (added obsidian, cursor, ai-writing; removed writing-tool, acp, swiftui). Social preview was already custom.
 - Evidence: GitHub's /markdown render inspected in light and dark; the GIF's frames inspected.
@@ -8,12 +12,12 @@
 - Fixed: Keep and Keep all changed only the review, so nothing scheduled a save and the kept text reached the file only on the next edit or quit. A review change now schedules the save. Test: LoopTests/keepAllSavesTheNoteWithoutAnotherEdit (failed before).
 - Evidence: full suite 74 app + 64 core pass. Live in build/Quill.app with Claude Code: two ⌘] presses showed "2 of 6" with the struck-words card and left the heading untouched; 1.5 s after Keep all the file held the kept text, no quit.
 
-## Folder window froze on a big folder (2026-11-03, fixed; uncommitted)
+## Folder window froze on a big folder (2026-11-03, fixed)
 - Report: "infinite loading after ⌘O". The user opened ~/Honey (381,799 entries, 8,024 .md). `sample` showed the main thread inside `Workspace.refresh()` called from the FSEvents callback: each walk took 5.6 s, and Xcode build output under the folder fired new events before it finished.
 - Fix: the FSEvents path rescans only for .md changes, folders appearing, disappearing or being renamed, or must-rescan flags, ignoring hidden and skipped directories. Scans run off the main thread (`refreshLater`), one in flight plus one coalesced rerun. Window start scans in the background and opens the last note when the list arrives. Create, follow, rename and trash edit the list in place instead of walking.
 - Evidence: FilesTests/aFolderWindowListsItsNotesOffTheMainThread (the list is still empty when start returns, then fills and the newest note opens) fails with the scan made synchronous again. Live: build/Quill.app opened ~/Honey, the main thread sat idle in the event loop at 0% CPU, and the window opened TASKS.md. Full suite passes.
 
-## Glass Q opening and night horizon (2026-11-03, done; uncommitted)
+## Glass Q opening and night horizon (2026-11-03, done)
 Brief: bring the website's Q opening (~/honey/quill-website, `site.ts` and `daylight.ts`) into onboarding on the night horizon, and make the horizon feel insane.
 - Opening, ported in one Metal pass (`Horizon.metal`): the Q's outline traces (1.6 s), glass fills it (from 0.9 s), the outline fades, then the Q grows and slides into the lockup while "uill" resolves (from 1.9 s, 1.5 s, eases from the site). The glass follows the website's model (user preferred it over a rounded-solid version): a flat pane that shows the sky displaced down and right, so the horizon glow breaks at every edge, tinted toward the site's mid blue (0.15, 0.48, 0.70), with a crisp 1 px edge from the mask's gradient. Edges facing the upper left or the sunrise light up; the opposite edges darken slightly. Mask padded 8% so tops never clip. Masks come from the real brand paths (`Stage.masks`). The timeline is time-driven in `Glass`, so it is frame-accurate. The flat Lockup stays as the no-Metal fallback.
 - Horizon: computed in linear light with an exponential tone map, so glows bloom toward white and the navy stays deep. Per-channel scattering falloff runs white-cyan at the limb, through blue, to a saturated deep blue. Five slow drifting light folds above the sun point replace the Paper god rays (credit removed from CREDITS.txt). The planet gets lit cloud bands near the limb and a sun glint. Two-tap dither against banding. `Stage` is now Animatable, so dawn and drift actually animate.
@@ -21,7 +25,7 @@ Brief: bring the website's Q opening (~/honey/quill-website, `site.ts` and `dayl
 - Soft-indent widths now round to whole pixels: a title-less callout's first line measured 14.45 then 14 px (the head widget's sub-pixel position) and tripped the warning intermittently. Suite then passed three times in a row with 0 page warnings.
 - Not measured: GPU cost per frame. ImageRenderer timing returned 0.1 ms, which isn't a GPU measurement, so that bench was deleted.
 
-## Performance pass (2026-11-03, done; uncommitted)
+## Performance pass (2026-11-03, done)
 Brief: "performance & perfection, make it feel insane to use." Journeys measured in a live hidden window (offscreen windows throttle rAF and gave false spikes): keystroke, arrow, open, scroll, Swift open.
 Baseline → now (92K-char fixtures, release):
 - Keystroke mean: prose 3.1 → 1.6 ms, vault 5.0 → 1.5 ms (HEAD was 2.8 / 4.6). Prosemark rebuilt every fold and hide decoration on each keystroke with a full-tree walk building path strings. Now `web/src/incremental.ts` rebuilds only top-level blocks touched by the edit or selection; prosemark is patched at build time (`web/patches/prosemark.mjs`, exact-match or the build fails).
@@ -48,7 +52,7 @@ Not changed, with reasons:
 - With many disjoint dirty ranges per transaction, each partial build still wraps its output in a throwaway set. Typical edits have one to three.
 Evidence: full suite 71 app + 64 core, twice, 0 page warnings. Keystroke after all fixes (release, 92K): prose 1.6 ms, vault 1.5 ms.
 
-## Folder notes, Mermaid, Obsidian syntax, and feel (2026-11-03, done; uncommitted)
+## Folder notes, Mermaid, Obsidian syntax, and feel (2026-11-03, done)
 Brief: open any folder as a window and write notes there with that folder as the co-writer's context; Mermaid via Pele; Obsidian syntax (callouts, embeds, properties, math); then the last 20% on feel.
 Raw material (scratchpad `raw/`): obsidian-help vault (179 en pages: all have frontmatter, 101 callouts, 93 embeds, 110 HTML), Mermaid docs syntax examples (541), Pele repo.
 Baseline: Pele 1.13.0 in Node renders 525/541 Mermaid docs examples; all 16 failures are ZenUML (`unsupported-diagram`), which Mermaid ships as an external plugin.
@@ -89,7 +93,7 @@ Imperfect:
 - No side-by-side in Obsidian.app: the machine was in use, so nothing was driven onscreen.
 - Found during the live run: the npx cache for claude-agent-acp had lost zod/v4, so Claude Code failed to start in 0.7 s. Cleared ~/.npm/_npx/e123f968897835b4. Users with the same broken cache would see "The agent stopped".
 
-## Brand mark and onboarding, Arc/Dia bar (2026-11-02, onboarding done; README pending)
+## Brand mark and onboarding, Arc/Dia bar (2026-11-02, done)
 
 - Mark (efa15e4, chosen by the user from three directions: quill, nib Q, front nib): a cut goose quill with a vermilion nib, one even-odd outline in `assets/brand/quill.mjs`; `brand.mjs` writes the SVGs and `Sources/Quill/Brand/mark.json`; `scripts/icon.sh` renders `assets/Quill.icns`. Wordmark: Instrument Serif Italic "Quill".
 - Palette (efa15e4): iron gall #1B2235, laid paper #F5F0E6, vermilion #E0442B; app Theme and editor CSS use the same family in light and dark; the sidebar takes `Theme.sheet`.
@@ -205,15 +209,11 @@ Research notes with sources: HIG, WWDC25, iA, Butterick, Rauno, Emil Kowalski, Z
 
 ## Remaining
 - Verify the Liquid Glass pill in a real window. Offscreen renders show layout but not glass.
-- Hover to revert a single change, and a settled marker on AI-written text until accepted (iA Authorship, Zed per-hunk review).
 - The first change from Claude takes 4.4 s at p50. The target is 3 s.
 - Verify a successful Anthropic API turn. The keys tried returned 401.
-- Undo groups follow animation batches, not turns.
 - Test that the Codex sandbox keeps writes inside the vault.
 - Verify the live microphone path. It needs the permission dialog.
 - Verify Gemini and OpenCode. Neither CLI is installed.
-- Sidebar search or quick open.
-- Carry the brand into the main window: Garamond in the editor and chrome, accent from rubric instead of blue.
 - Blind A/B: needs your picks on `blind.html` (live4 run).
 - Undo and rewrite rate over a week: needs a week of real use. Run `scripts/learning.py`.
 - Fresh macOS account, first kept edit under 60 s with no help: needs a new account and a human. Not run.

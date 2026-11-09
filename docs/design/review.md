@@ -6,17 +6,17 @@ A **change** is one contiguous edit the co-writer made: the new text in the note
 
 The primitive is Word's Simple Markup and Google Docs' suggesting mode, adapted to a quiet editor:
 
-- In the text, new words carry a hairline underline in rubric. Nothing is tinted.
-- In the left gutter, a 2 pt rubric bar spans every line the change touches. A deletion has a bar and nothing in the text.
+- In the text, new words carry a hairline underline in accent. Nothing is tinted.
+- In the left gutter, a 2 pt accent bar spans every line the change touches. A deletion has a bar and nothing in the text.
 - The old words live in the right margin as a gloss, struck through, next to the line they came from. The gloss appears when the change is focused.
 
 ## States
 
 | State | Visual | Gesture in | Gesture out |
 |---|---|---|---|
-| Arriving | A rubric line strikes the old words, then they lift 6 pt and fade; new words type in behind a caret; the gutter bar grows from the first line | The co-writer writes | Space lands it, any key lands it |
-| Pending | Hairline underline at 45% rubric; gutter bar at 55% | Arrival finishes | Click or ⌘] / ⌘[ to focus |
-| Focused | Underline and bar at full rubric; gloss in the margin with the old words struck, flags in rubric italic, Keep and Revert | Caret inside, pointer over, ⌘] / ⌘[ | Caret or pointer leaves |
+| Arriving | An accent line strikes the old words, then they lift 6 pt and fade; new words type in behind a caret; the gutter bar grows from the first line | The co-writer writes | Space lands it, any key lands it |
+| Pending | Hairline underline at 45% accent; gutter bar at 55% | Arrival finishes | Click or ⌘] / ⌘[ to focus |
+| Focused | Underline and bar at full accent; gloss in the margin with the old words struck, flags in accent italic, Keep and Revert | Caret inside, pointer over, ⌘] / ⌘[ | Caret or pointer leaves |
 | Kept | Underline and bar fade out over 200 ms; the words become plain text | ⌘↩ on a focused change, ⇧⌘↩ for all | ⌘Z returns it to pending |
 | Reverted | New words cross-fade to the old words over 200 ms | ⌘⌫ on a focused change, ⇧⌘⌫ for all | ⌘Z brings the change back |
 | Undone | Every change from the request reverts together | ⌘Z after a request | ⇧⌘Z redoes the request |
@@ -34,9 +34,9 @@ The note on disk only ever holds kept text. Leaving a note keeps its pending cha
 
 The co-writer is a reader in the margin, not a status word.
 
-- **Reading:** a soft rubric mark in the left gutter moves down the visible paragraphs, one per beat, like a finger following the page.
+- **Reading:** a soft accent mark in the left gutter moves down the visible paragraphs, one per beat, like a finger following the page.
 - **About to edit:** when the co-writer names the passage it will change, the mark settles on that paragraph and breathes.
-- **Writing:** the reply streams into the pill in Garamond as it is written.
+- **Writing:** the reply streams into the pill as it is written.
 - **Done:** the mark fades. The pill becomes the review pill.
 
 ## Review pill
@@ -58,8 +58,8 @@ The co-writer is a reader in the margin, not a status word.
 | Lift | struck words rise 6 pt and fade, 0.32 s, ease-out | instant |
 | Type-in | masks retreat at the caret, 0.16 to 0.8 s by length | instant |
 
-Every arrival frame is layer work: masks hide and reveal text, the struck words are one snapshot layer, and the gutter bar is a layer while it grows. Nothing changes text attributes per frame. `scripts/frames.sh` checks it: no main-thread frame over 16.7 ms in any phase.
+The page plays each arrival with decorations (`web/src/stage.ts`). It strikes and lifts the old words, changes the text once, then reveals the new words frame by frame.
 
 ## Colour
 
-OKLCH scales in `scripts/palette.py`, checked with APCA. Body text clears Lc 90 in both themes, secondary text Lc 60, and the accent Lc 60.
+The tokens live in `Sources/Quill/Theme.swift`. `scripts/palette.py` checks that `web/src/page.css` matches them and checks contrast with APCA. Body text clears Lc 90 in both themes, secondary text Lc 60, and the accent Lc 60.
