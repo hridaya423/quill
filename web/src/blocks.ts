@@ -1050,7 +1050,10 @@ function clean(source: string) {
       const tag = child.tagName.toLowerCase();
       if (!allowed.has(tag)) {
         if (['script', 'style', 'object', 'embed', 'form', 'input', 'button', 'textarea', 'select', 'link', 'meta'].includes(tag)) child.remove();
-        else child.replaceWith(...Array.from(child.childNodes));
+        else {
+          walk(child);
+          child.replaceWith(...Array.from(child.childNodes));
+        }
         continue;
       }
       for (const attr of Array.from(child.attributes)) {

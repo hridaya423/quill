@@ -138,6 +138,23 @@ struct PageTests {
         #expect(try await js(page, "quill.text()") as? String == page.text)
     }
 
+    @Test func anHTMLBlockFiltersChildrenOfTagsItUnwraps() async throws {
+        let note = "# Page\n\n<div><main><img src=\"https://quill.invalid/a.png\" data-probe=\"1\" style=\"color:red\"><iframe src=\"https://quill.invalid/\"></iframe></main></div>\n\nAfter.\n"
+        let (page, window) = try await page(note)
+        defer { window.close() }
+        try await until { (try? await page.evaluateJavaScript("!!document.querySelector('.cm-html img')") as? Bool) == true }
+        let result = try await js(page, """
+            (() => {
+              const kept = new Set(['href', 'src', 'alt', 'title', 'width', 'height', 'colspan', 'rowspan', 'open', 'controls', 'sandbox', 'loading', 'referrerpolicy']);
+              const extra = [];
+              for (const el of document.querySelectorAll('.cm-html *')) for (const a of el.attributes) if (!kept.has(a.name)) extra.push(el.tagName + ' ' + a.name);
+              const frame = document.querySelector('.cm-html iframe');
+              return JSON.stringify({ extra, sandbox: frame ? frame.getAttribute('sandbox') : 'no iframe', main: !!document.querySelector('.cm-html main') });
+            })()
+            """) as? String
+        #expect(result == "{\"extra\":[],\"sandbox\":\"allow-scripts allow-popups\",\"main\":false}", "\(result ?? "")")
+    }
+
     @Test func typingCostsLessThanAFrame() async throws {
         let (page, window) = try await page()
         defer { window.close() }
