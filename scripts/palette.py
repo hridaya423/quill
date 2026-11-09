@@ -44,7 +44,7 @@ def hexa(rgb):
 colors = tokens
 failed = False
 for name, values in colors.items():
-    if name in ["onAccent", "red", "green"]:
+    if name in ["onAccent", "red"]:
         continue
     for editor in editors:
         if re.findall(rf"--{name}: #([0-9A-F]{{6}});", editor) != [hexa(value)[2:] for value in values]:

@@ -23,10 +23,6 @@ public struct Review: Equatable, Sendable {
         hunks.first { $0.id == id }
     }
 
-    public func hunk(at location: Int) -> Hunk? {
-        hunks.first { location >= $0.range.location && location <= NSMaxRange($0.range) }
-    }
-
     public func turn(_ turn: Int) -> [Hunk] {
         hunks.filter { $0.turn == turn }
     }
@@ -90,11 +86,6 @@ public struct Review: Equatable, Sendable {
     public mutating func remove(_ id: Int) -> Hunk? {
         guard let i = hunks.firstIndex(where: { $0.id == id }) else { return nil }
         return hunks.remove(at: i)
-    }
-
-    public mutating func removeAll() -> [Hunk] {
-        defer { hunks = [] }
-        return hunks
     }
 
     public func accepted(_ text: String) -> String {

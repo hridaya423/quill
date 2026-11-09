@@ -106,7 +106,6 @@ final class Firstrunner {
     var census: [URL: Census] = [:]
     var lines: [String] = []
     var reading = false
-    var read = false
     var learn = true
     var sentence: (text: String, source: String)?
     var heard = ""
@@ -805,7 +804,6 @@ struct Onboarding: View {
 
     private let sample = "We are basically trying to kind of build a tool that maybe helps people write better, in a way."
     private var steps: [Firstrunner.Step] { run.learn ? [.folder, .voice, .talk, .cowriter] : [.folder, .talk, .cowriter] }
-    private var sentence: String { run.sentence?.text ?? sample }
 
     var body: some View {
         ZStack {
@@ -1382,7 +1380,6 @@ struct Onboarding: View {
                 withAnimation(still ? nil : Brand.ease) { run.lines.append(line) }
                 try? await Task.sleep(for: .milliseconds(still ? 0 : 260))
             }
-            run.read = true
         }
     }
 
