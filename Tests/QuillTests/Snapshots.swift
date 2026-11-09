@@ -320,7 +320,6 @@ struct Snapshots {
             try? await Task.sleep(for: .milliseconds(800))
             await Self.render(host, "onboard-1-folder", dark: dark)
             run.lines = describe(fingerprint(["i don't know. so this is pretty much it: the thing works, mostly. we ship it tomorrow (maybe)."]))
-            run.read = true
             run.step = .voice
             try? await Task.sleep(for: .milliseconds(1200))
             await Self.render(host, "onboard-2-voice", dark: dark)

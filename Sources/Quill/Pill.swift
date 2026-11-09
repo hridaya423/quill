@@ -7,7 +7,6 @@ extension Color {
     @MainActor static let faint = Color(nsColor: Theme.faint)
     @MainActor static let accentInk = Color(nsColor: Theme.accent)
     @MainActor static let redInk = Color(nsColor: Theme.red)
-    @MainActor static let greenInk = Color(nsColor: Theme.green)
 }
 
 extension Font {

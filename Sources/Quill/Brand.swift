@@ -12,7 +12,6 @@ enum Brand {
     static let faint = cloud.opacity(0.4)
     static let rule = cloud.opacity(0.12)
     static let ease = Animation.timingCurve(0.23, 1, 0.32, 1, duration: 0.6)
-    static let family = "EB Garamond"
 
     static func url(_ name: String) -> URL? {
         if Bundle.main.bundleURL.pathExtension == "app" { return Bundle.main.url(forResource: name, withExtension: nil) }
@@ -23,10 +22,6 @@ enum Brand {
         for name in ["EBGaramond.ttf", "EBGaramond-Italic.ttf"] {
             if let url = url(name) { CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil) }
         }
-    }
-
-    static func serif(_ size: CGFloat, _ weight: Font.Weight = .regular) -> Font {
-        .custom(family, size: size).weight(weight)
     }
 
     static func display(_ size: CGFloat, _ weight: Font.Weight = .semibold) -> Font {
