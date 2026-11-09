@@ -64,10 +64,6 @@ function finish(view: EditorView) {
   }
 }
 
-export function playing() {
-  return busy;
-}
-
 export function land(view: EditorView, report: boolean) {
   if (!busy) return;
   pending?.commit();

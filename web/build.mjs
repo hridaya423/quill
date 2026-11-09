@@ -3,6 +3,8 @@ import { copyFileSync, mkdirSync, readFileSync, readdirSync, writeFileSync } fro
 import { dirname, resolve } from 'node:path';
 import { patches } from './patches/prosemark.mjs';
 
+process.chdir(import.meta.dirname);
+
 const prosemark = {
   name: 'prosemark',
   setup(b) {
@@ -20,7 +22,7 @@ const prosemark = {
 
 const out = '../Sources/Quill/Brand/Editor';
 mkdirSync(out, { recursive: true });
-const common = { bundle: true, minify: true, format: 'iife', target: 'safari18', legalComments: 'none' };
+const common = { absWorkingDir: import.meta.dirname, bundle: true, minify: true, format: 'iife', target: 'safari18', legalComments: 'none' };
 await build({ ...common, entryPoints: ['src/main.ts'], outfile: `${out}/editor.js`, plugins: [prosemark] });
 await build({ ...common, entryPoints: ['src/pele.ts'], outfile: `${out}/pele.js` });
 await build({ ...common, entryPoints: ['src/katex.ts'], outfile: `${out}/katex.js` });

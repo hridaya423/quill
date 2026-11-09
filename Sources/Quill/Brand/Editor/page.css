@@ -656,7 +656,7 @@ span.cm-embed-image img { display: inline-block; vertical-align: middle; }
 }
 .cm-embed-missing .cm-embed-chip { font-style: italic; }
 .cm-embed-file .cm-embed-chip { color: var(--accent); }
-.cm-embed-block.cm-embed-chipped, .cm-embed-block.cm-embed-missing, .cm-embed-block.cm-embed-file { padding: 4px 0; }
+.cm-embed-block.cm-embed-missing, .cm-embed-block.cm-embed-file { padding: 4px 0; }
 .cm-embed-pending { display: block; }
 
 .cm-embed-note {

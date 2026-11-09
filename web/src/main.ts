@@ -32,7 +32,7 @@ import { blocks, forgetEmbeds, startAfterProperties, nested, nestedBlocks, prelo
 import { ornaments } from './ornaments';
 import { review, setHunks, setCard, pending, type HunkSpec, type CardSpec } from './review';
 import { notes, setNotes, type NoteSpec } from './notes';
-import { stage, presenceTracker, present, sweep, play, land, playing } from './stage';
+import { stage, presenceTracker, present, sweep, play, land } from './stage';
 import { post, step, type Edit, type Step } from './bridge';
 import { heading, wrap } from './format';
 import { outline } from './outline';
@@ -271,7 +271,6 @@ const quill = {
     });
   },
   land() { land(view, true); },
-  playing() { return playing(); },
   titles(list: string[]) { titles = list; },
   embeds(found: Record<string, Payload>, early = false) {
     if (early) {
