@@ -31,8 +31,8 @@ private func similarity(_ a: String, _ b: String) -> Double {
 }
 
 public func exchanges(request: String, before: String, proposed: String, kept: String) -> [Exchange] {
-    let a = before.components(separatedBy: "\n\n"), b = proposed.components(separatedBy: "\n\n")
-    let now = kept.components(separatedBy: "\n\n")
+    let a = paragraphs(before), b = paragraphs(proposed)
+    let now = paragraphs(kept)
     let diff = b.difference(from: a)
     var removed: [Int: String] = [:], inserted: [Int: String] = [:]
     for change in diff {

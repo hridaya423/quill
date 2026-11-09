@@ -143,3 +143,18 @@ private struct Doc {
     """
     #expect(readable(raw) == "I made two changes:\n• **Intro:** shorter.\nNext\nDone.")
 }
+
+@Test func aWindowsNoteChangesOneParagraphAtATime() {
+    let base = "# Pitch\r\n\r\nWe are basically building a tool.\r\n\r\nWriters lose hours.\r\n"
+    let edited = base.replacingOccurrences(of: "basically ", with: "")
+    let (old, new) = changedParagraphs(base: base, proposed: edited)
+    #expect(old == "We are basically building a tool.")
+    #expect(new == "We are building a tool.")
+    let made = exchanges(request: "cut", before: base, proposed: edited, kept: edited)
+    #expect(made.count == 1)
+    #expect(made.first?.before == "We are basically building a tool.")
+    let doc = base as NSString
+    let p = paragraph(around: doc.range(of: "basically"), in: doc)
+    #expect(doc.substring(with: p) == "We are basically building a tool.")
+    #expect(tells(in: "Moreover it works.\r\n\r\nIt is robust.").isEmpty)
+}
