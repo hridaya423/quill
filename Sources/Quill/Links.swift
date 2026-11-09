@@ -31,6 +31,11 @@ enum Links {
         return Array(seen.prefix(4))
     }
 
+    nonisolated static func site(_ url: URL) -> String? {
+        guard let host = url.host(percentEncoded: false)?.lowercased(), !host.isEmpty else { return nil }
+        return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+    }
+
     static func source(for url: URL) -> URL {
         guard url.host?.hasSuffix("docs.google.com") == true else { return url }
         let parts = url.pathComponents

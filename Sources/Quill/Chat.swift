@@ -12,7 +12,7 @@ final class ChatAgent: Agent {
     private var preferred: String?
     private var previous: String?
     private var readable: [URL] = []
-    private var live: URLSessionDataTask?
+    private var live: Task<Void, Error>?
 
     init(id: String, base: String, effort: Bool, preferred: String?) {
         self.id = id
@@ -72,10 +72,17 @@ final class ChatAgent: Agent {
         Tool.all.map { ["type": "function", "function": ["name": $0.name, "description": $0.description, "parameters": $0.parameters]] }
     }
 
-    func send(_ prompt: String, file: URL?, base doc: String, events: @escaping @MainActor (AgentEvent) -> Void) async throws {
-        guard !base.isEmpty else { throw AgentError(message: "Add your API's URL in Settings.") }
+    func send(_ prompt: String, file: URL?, base: String, links: [URL], events: @escaping @MainActor (AgentEvent) -> Void) async throws {
+        let work = Task { try await exchange(prompt, doc: base, events: events) }
+        live = work
+        defer { if live == work { live = nil } }
+        try await withTaskCancellationHandler { try await work.value } onCancel: { work.cancel() }
+    }
+
+    private func exchange(_ prompt: String, doc: String, events: @escaping @MainActor (AgentEvent) -> Void) async throws {
+        guard !base.isEmpty else { throw AgentError(message: "Add your API's URL in Settings.", recovery: .settings) }
         if models.isEmpty { try await prepare(cwd: URL(fileURLWithPath: NSHomeDirectory()), readable: readable) }
-        guard let model = preferred else { throw AgentError(message: "The API didn't list any models. Check the URL and key.") }
+        guard let model = preferred else { throw AgentError(message: "The API didn't list any models. Check the URL and key.", recovery: .settings) }
         var text = prompt
         if let previous { text = "Earlier in this session:\n\(previous)\n\n" + text }
         var messages: [[String: Any]] = [["role": "system", "content": Tool.system], ["role": "user", "content": text]]
@@ -89,15 +96,13 @@ final class ChatAgent: Agent {
             request.httpMethod = "POST"
             request.httpBody = try JSONSerialization.data(withJSONObject: body)
             let (bytes, response) = try await URLSession.shared.bytes(for: request)
-            live = bytes.task
-            defer { live = nil }
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
             if status != 200 {
                 var raw = ""
                 for try await line in bytes.lines { raw += line }
                 let json = (try? JSONSerialization.jsonObject(with: Data(raw.utf8))) as? [String: Any]
                 let message = (json?["error"] as? [String: Any])?["message"] as? String ?? json?["message"] as? String
-                throw AgentError(message: status == 401 ? "That API key didn't work." : message.map(friendly) ?? "The API returned \(status).")
+                throw status == 401 ? AgentError(message: "That API key didn't work.", recovery: .settings) : message.map(failure) ?? AgentError(message: "The API returned \(status).")
             }
             var said = ""
             var calls: [Int: (id: String, name: String, arguments: String)] = [:]
@@ -108,7 +113,7 @@ final class ChatAgent: Agent {
                 if payload == "[DONE]" { break }
                 guard let event = try? JSONSerialization.jsonObject(with: Data(payload.utf8)) as? [String: Any] else { continue }
                 if let error = event["error"] as? [String: Any] {
-                    throw AgentError(message: (error["message"] as? String).map(friendly) ?? "The API hit an error.")
+                    throw (error["message"] as? String).map(failure) ?? AgentError(message: "The API hit an error.")
                 }
                 guard let choice = (event["choices"] as? [[String: Any]])?.first else { continue }
                 finish = choice["finish_reason"] as? String ?? finish
@@ -132,7 +137,7 @@ final class ChatAgent: Agent {
                     }
                 }
             }
-            if finish == "length" { throw AgentError(message: "The answer ran past its length limit. Ask for a smaller change.") }
+            if finish == "length" { throw AgentError(message: "The answer ran past its length limit. Ask for a smaller change.", recovery: .none) }
             var results: [[String: Any]] = []
             var again = false
             for index in calls.keys.sorted() {
@@ -154,6 +159,6 @@ final class ChatAgent: Agent {
             ])
             messages += results
         }
-        throw AgentError(message: "That took too many steps. Try a narrower request.")
+        throw AgentError(message: "That took too many steps. Try a narrower request.", recovery: .none)
     }
 }

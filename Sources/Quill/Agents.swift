@@ -10,8 +10,13 @@ enum AgentEvent {
     case read(String)
 }
 
+enum Recovery: Equatable {
+    case none, retry, another, signIn, settings
+}
+
 struct AgentError: LocalizedError {
     var message: String
+    var recovery: Recovery = .retry
     var errorDescription: String? { message }
 }
 
@@ -28,7 +33,7 @@ protocol Agent: AnyObject {
     var models: [ModelChoice] { get }
     func prepare(cwd: URL, readable: [URL]) async throws
     func choose(model: String) async throws
-    func send(_ prompt: String, file: URL?, base: String, events: @escaping @MainActor (AgentEvent) -> Void) async throws
+    func send(_ prompt: String, file: URL?, base: String, links: [URL], events: @escaping @MainActor (AgentEvent) -> Void) async throws
     func cancel()
     func shutdown()
 }
@@ -188,16 +193,6 @@ final class RPC {
     private var nextID = 0
     private var waiting: [Int: CheckedContinuation<Message, Error>] = [:]
 
-    private static let log: FileHandle? = {
-        let dir = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask)[0].appending(path: "Logs/Quill")
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let file = dir.appending(path: "agent.log")
-        if !FileManager.default.fileExists(atPath: file.path) { FileManager.default.createFile(atPath: file.path, contents: nil) }
-        let h = try? FileHandle(forWritingTo: file)
-        _ = try? h?.seekToEnd()
-        return h
-    }()
-
     init(_ process: Process) throws {
         self.process = process
         let stdin = Pipe(), stdout = Pipe(), stderr = Pipe()
@@ -205,10 +200,9 @@ final class RPC {
         process.standardOutput = stdout
         process.standardError = stderr
         input = stdin.fileHandleForWriting
-        let log = Self.log
         stderr.fileHandleForReading.readabilityHandler = { h in
             let d = h.availableData
-            if !d.isEmpty { log?.write(d) }
+            if !d.isEmpty { Log.append(d, to: "agent.log") }
         }
         stdout.fileHandleForReading.readabilityHandler = { [weak self] h in
             let d = h.availableData
@@ -242,7 +236,7 @@ final class RPC {
     }
 
     private func died() {
-        for (_, c) in waiting { c.resume(throwing: AgentError(message: "The agent stopped. Check that it's installed and signed in.")) }
+        for (_, c) in waiting { c.resume(throwing: AgentError(message: "The co-writer stopped. Check that it's installed and signed in.", recovery: .another)) }
         waiting = [:]
         onExit?()
     }
@@ -250,7 +244,7 @@ final class RPC {
     private func write(_ object: [String: Any]) {
         guard var data = try? JSONSerialization.data(withJSONObject: object) else { return }
         data.append(0x0A)
-        Self.log?.write(Data("> ".utf8) + data)
+        Log.append(Data("> ".utf8) + data, to: "agent.log")
         try? input.write(contentsOf: data)
     }
 
@@ -260,7 +254,7 @@ final class RPC {
             let line = buffer[buffer.startIndex..<newline]
             buffer.removeSubrange(buffer.startIndex...newline)
             guard !line.isEmpty, let m = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else { continue }
-            Self.log?.write(Data("< ".utf8) + line + Data([0x0A]))
+            Log.append(Data("< ".utf8) + line + Data([0x0A]), to: "agent.log")
             let params = m["params"] as? [String: Any] ?? [:]
             if let method = m["method"] as? String {
                 if let id = m["id"] {
@@ -274,7 +268,7 @@ final class RPC {
             } else if let id = m["id"] as? Int, let c = waiting.removeValue(forKey: id) {
                 if let error = m["error"] as? [String: Any] {
                     let detail = (error["data"] as? [String: Any])?["message"] as? String
-                    c.resume(throwing: AgentError(message: friendly(detail ?? error["message"] as? String ?? "The agent hit an error.")))
+                    c.resume(throwing: failure(detail ?? error["message"] as? String ?? "The co-writer hit an error."))
                 } else {
                     c.resume(returning: Message(body: m["result"] as? [String: Any] ?? [:]))
                 }
@@ -283,11 +277,13 @@ final class RPC {
     }
 }
 
-func friendly(_ raw: String) -> String {
-    if raw.localizedCaseInsensitiveContains("auth") || raw.localizedCaseInsensitiveContains("log in") || raw.localizedCaseInsensitiveContains("login") {
-        return "The agent needs you to sign in. Run it once in Terminal to log in."
+func failure(_ raw: String) -> AgentError {
+    if ["auth", "log in", "login"].contains(where: raw.localizedCaseInsensitiveContains) {
+        return AgentError(message: "The co-writer needs you to sign in. Run it once in Terminal to log in.", recovery: .signIn)
     }
-    return raw.count > 160 ? String(raw.prefix(157)) + "…" : raw
+    let message = raw.count > 160 ? String(raw.prefix(157)) + "…" : raw
+    let spent = ["usage limit", "rate limit", "quota", "credit"].contains(where: raw.localizedCaseInsensitiveContains)
+    return AgentError(message: message, recovery: spent ? .another : .retry)
 }
 
 func inside(_ path: String, _ root: URL) -> Bool {
@@ -300,10 +296,13 @@ func same(_ path: String, _ file: URL) -> Bool {
     URL(fileURLWithPath: path).standardizedFileURL.resolvingSymlinksInPath().path == file.standardizedFileURL.resolvingSymlinksInPath().path
 }
 
-func permits(kind: String, paths: [String], file: URL?, readable: [URL]) -> Bool {
+func permits(kind: String, paths: [String], file: URL?, readable: [URL], url: String? = nil, hosts: Set<String> = []) -> Bool {
     switch kind {
-    case "think", "fetch":
+    case "think":
         return true
+    case "fetch":
+        guard let url else { return true }
+        return URL(string: url).flatMap(Links.site).map(hosts.contains) ?? false
     case "read", "search":
         return paths.allSatisfy { p in (file.map { same(p, $0) } ?? false) || readable.contains { inside(p, $0) } || browsable(p) }
     case "edit":
@@ -336,9 +335,21 @@ final class ACPAgent: Agent {
     private var session: String?
     private var cwd: URL?
     private var readable: [URL] = []
-    private var file: URL?
     private var starting: Task<Void, Error>?
-    private var events: (@MainActor (AgentEvent) -> Void)?
+    private var live: Turn?
+    private var prompting: Task<Message, Error>?
+
+    private final class Turn {
+        let file: URL?
+        let hosts: Set<String>
+        let events: @MainActor (AgentEvent) -> Void
+
+        init(file: URL?, hosts: Set<String>, events: @escaping @MainActor (AgentEvent) -> Void) {
+            self.file = file
+            self.hosts = hosts
+            self.events = events
+        }
+    }
 
     init(launch: @escaping () async throws -> [String], preferred: String?) {
         self.launch = launch
@@ -371,7 +382,7 @@ final class ACPAgent: Agent {
             "clientInfo": ["name": "Quill", "version": "0.2"],
         ])
         let created = try await rpc.request("session/new", ["cwd": cwd.path, "mcpServers": []])
-        guard let id = created["sessionId"] as? String else { throw AgentError(message: "The agent didn't open a session.") }
+        guard let id = created["sessionId"] as? String else { throw AgentError(message: "The co-writer didn't open a session.") }
         session = id
         adopt(created["configOptions"])
         if let preferred, model?.id != preferred, models.contains(where: { $0.id == preferred }) {
@@ -400,20 +411,34 @@ final class ACPAgent: Agent {
         try await set("model", value)
     }
 
-    func send(_ prompt: String, file: URL?, base: String, events: @escaping @MainActor (AgentEvent) -> Void) async throws {
-        guard let cwd else { throw AgentError(message: "The agent isn't ready yet.") }
+    func send(_ prompt: String, file: URL?, base: String, links: [URL], events: @escaping @MainActor (AgentEvent) -> Void) async throws {
+        if let previous = prompting {
+            let stuck = Task { [weak self] in
+                try await Task.sleep(for: .seconds(3))
+                self?.shutdown()
+            }
+            _ = await previous.result
+            stuck.cancel()
+        }
+        guard let cwd else { throw AgentError(message: "The co-writer isn't ready yet.") }
         try await prepare(cwd: cwd, readable: readable)
-        guard let session, let rpc else { throw AgentError(message: "The agent isn't ready yet.") }
-        self.file = file
-        self.events = events
-        defer { self.events = nil; self.file = nil }
-        let result = try await rpc.request("session/prompt", ["sessionId": session, "prompt": [["type": "text", "text": prompt]]])
+        guard let session, let rpc else { throw AgentError(message: "The co-writer isn't ready yet.") }
+        let turn = Turn(file: file, hosts: Set(links.compactMap(Links.site)), events: events)
+        live = turn
+        let call = Task { Message(body: try await rpc.request("session/prompt", ["sessionId": session, "prompt": [["type": "text", "text": prompt]]])) }
+        prompting = call
+        defer {
+            if live === turn { live = nil }
+            if prompting == call { prompting = nil }
+        }
+        let result = try await call.value.body
         if result["stopReason"] as? String == "refusal" {
-            throw AgentError(message: "The agent declined that one.")
+            throw AgentError(message: "The co-writer declined that one.", recovery: .none)
         }
     }
 
     func cancel() {
+        live = nil
         guard let session else { return shutdown() }
         rpc?.notify("session/cancel", ["sessionId": session])
     }
@@ -426,7 +451,7 @@ final class ACPAgent: Agent {
     func answer(_ method: String, _ params: [String: Any]) -> [String: Any] {
         switch method {
         case "fs/write_text_file":
-            guard let path = params["path"] as? String, let content = params["content"] as? String, let file, same(path, file) else {
+            guard let path = params["path"] as? String, let content = params["content"] as? String, let file = live?.file, same(path, file) else {
                 return ["error": ["code": -32000, "message": "Quill only lets the agent write its working copy of the note."]]
             }
             do {
@@ -438,12 +463,14 @@ final class ACPAgent: Agent {
         case "session/request_permission":
             let options = params["options"] as? [[String: Any]] ?? []
             let call = params["toolCall"] as? [String: Any] ?? [:]
-            if let old = (call["rawInput"] as? [String: Any])?["old_string"] as? String, !old.isEmpty { events?(.focus(old)) }
+            let input = call["rawInput"] as? [String: Any]
+            if let old = input?["old_string"] as? String, !old.isEmpty { live?.events(.focus(old)) }
             let locations = call["locations"] as? [[String: Any]] ?? []
             let paths = locations.compactMap { $0["path"] as? String }
             let kind = call["kind"] as? String ?? "other"
-            let allowed = paths.count == locations.count && permits(kind: kind, paths: paths, file: file, readable: readable)
-            if allowed, kind == "read" { paths.forEach { events?(.read($0)) } }
+            let allowed = live != nil && paths.count == locations.count
+                && permits(kind: kind, paths: paths, file: live?.file, readable: readable, url: input?["url"] as? String, hosts: live?.hosts ?? [])
+            if allowed, kind == "read" { paths.forEach { live?.events(.read($0)) } }
             let option = allowed
                 ? options.first { $0["kind"] as? String == "allow_once" }
                 : options.first { ($0["kind"] as? String)?.hasPrefix("reject") == true }
@@ -459,14 +486,14 @@ final class ACPAgent: Agent {
         case "config_option_update":
             adopt(update["configOptions"])
         case "agent_message_chunk":
-            if let content = update["content"] as? [String: Any], let text = content["text"] as? String { events?(.text(text)) }
+            if let content = update["content"] as? [String: Any], let text = content["text"] as? String { live?.events(.text(text)) }
         case "agent_thought_chunk":
-            events?(.activity("Thinking"))
+            live?.events(.activity("Thinking"))
         case "tool_call_update":
-            if let old = (update["rawInput"] as? [String: Any])?["old_string"] as? String, !old.isEmpty { events?(.focus(old)) }
+            if let old = (update["rawInput"] as? [String: Any])?["old_string"] as? String, !old.isEmpty { live?.events(.focus(old)) }
         case "tool_call":
             let file = (update["locations"] as? [[String: Any]])?.first?["path"] as? String
-            events?(.activity(activity(update["kind"] as? String, file: file, title: update["title"] as? String)))
+            live?.events(.activity(activity(update["kind"] as? String, file: file, title: update["title"] as? String)))
         default:
             break
         }
@@ -493,12 +520,28 @@ final class CodexAgent: Agent {
     private var preferred: String?
     private var rpc: RPC?
     private var thread: String?
-    private var turn: String?
     private var cwd: URL?
     private var starting: Task<Void, Error>?
-    private var events: (@MainActor (AgentEvent) -> Void)?
-    private var finished: CheckedContinuation<Void, Error>?
     private var current: String?
+    private var live: Turn?
+    private var turns: [String: Turn] = [:]
+    private var ended: [String: Error?] = [:]
+
+    private final class Turn {
+        var id: String?
+        var events: (@MainActor (AgentEvent) -> Void)?
+        var done: CheckedContinuation<Void, Error>?
+
+        init(events: @escaping @MainActor (AgentEvent) -> Void) {
+            self.events = events
+        }
+
+        func finish(_ error: Error?) {
+            guard let c = done else { return }
+            done = nil
+            if let error { c.resume(throwing: error) } else { c.resume() }
+        }
+    }
 
     init(argv: [String], preferred: String?) {
         self.argv = argv
@@ -526,8 +569,11 @@ final class CodexAgent: Agent {
         }
         rpc.onNotify = { [weak self] method, params in self?.notify(method, params) }
         rpc.onExit = { [weak self] in
-            self?.thread = nil
-            self?.finish(AgentError(message: "Codex stopped. Check that it's installed and signed in."))
+            guard let self else { return }
+            thread = nil
+            let stopped = AgentError(message: "Codex stopped. Check that it's installed and signed in.", recovery: .another)
+            for t in Array(turns.values) + [live].compactMap({ $0 }) { t.finish(stopped) }
+            turns = [:]
         }
         _ = try await rpc.request("initialize", ["clientInfo": ["name": "quill", "title": "Quill", "version": "0.2"]])
         rpc.notify("initialized")
@@ -552,22 +598,27 @@ final class CodexAgent: Agent {
         preferred = value
     }
 
-    func send(_ prompt: String, file: URL?, base: String, events: @escaping @MainActor (AgentEvent) -> Void) async throws {
+    func send(_ prompt: String, file: URL?, base: String, links: [URL], events: @escaping @MainActor (AgentEvent) -> Void) async throws {
         guard let cwd else { throw AgentError(message: "Codex isn't ready yet.") }
         try await prepare(cwd: cwd, readable: [])
         guard let thread, let rpc else { throw AgentError(message: "Codex isn't ready yet.") }
-        self.events = events
-        defer { self.events = nil; turn = nil }
         var params: [String: Any] = ["threadId": thread, "effort": "low", "input": [["type": "text", "text": prompt]]]
         if let preferred { params["model"] = preferred }
+        let turn = Turn(events: events)
+        live = turn
+        defer { if live === turn { live = nil } }
         try await withCheckedThrowingContinuation { (c: CheckedContinuation<Void, Error>) in
-            finished = c
+            turn.done = c
             Task {
                 do {
                     let r = try await rpc.request("turn/start", params)
-                    turn = (r["turn"] as? [String: Any])?["id"] as? String
+                    guard let id = (r["turn"] as? [String: Any])?["id"] as? String else {
+                        return turn.finish(AgentError(message: "Codex didn't start that."))
+                    }
+                    turn.id = id
+                    if let early = ended.removeValue(forKey: id) { turn.finish(early) } else { turns[id] = turn }
                 } catch {
-                    finish(error)
+                    turn.finish(error)
                 }
             }
         }
@@ -579,34 +630,39 @@ final class CodexAgent: Agent {
     }
 
     func cancel() {
-        guard let thread, let turn else { return shutdown() }
-        Task { _ = try? await rpc?.request("turn/interrupt", ["threadId": thread, "turnId": turn]) }
+        guard let turn = live else { return }
+        live = nil
+        turn.events = nil
+        guard let thread, let id = turn.id else {
+            turn.finish(CancellationError())
+            return shutdown()
+        }
+        Task { _ = try? await rpc?.request("turn/interrupt", ["threadId": thread, "turnId": id]) }
     }
 
-    private func finish(_ error: Error?) {
-        guard let c = finished else { return }
-        finished = nil
-        if let error { c.resume(throwing: error) } else { c.resume() }
+    private func owner(_ params: [String: Any]) -> Turn? {
+        guard let id = params["turnId"] as? String else { return live }
+        return turns[id] ?? (live?.id == nil ? live : nil)
     }
 
     private func notify(_ method: String, _ params: [String: Any]) {
         switch method {
         case "item/agentMessage/delta":
-            if let delta = params["delta"] as? String { events?(.text(delta)) }
+            if let delta = params["delta"] as? String { owner(params)?.events?(.text(delta)) }
         case "item/started":
             switch (params["item"] as? [String: Any])?["type"] as? String {
-            case "reasoning": events?(.activity("Thinking"))
-            case "commandExecution", "fileChange": events?(.activity("Editing"))
+            case "reasoning": owner(params)?.events?(.activity("Thinking"))
+            case "commandExecution", "fileChange": owner(params)?.events?(.activity("Editing"))
             default: break
             }
         case "turn/completed":
             let t = params["turn"] as? [String: Any]
+            guard let id = t?["id"] as? String else { return }
+            var error: Error?
             if t?["status"] as? String == "failed" {
-                let message = (t?["error"] as? [String: Any])?["message"] as? String
-                finish(AgentError(message: friendly(message ?? "Codex couldn't finish that.")))
-            } else {
-                finish(nil)
+                error = failure(((t?["error"] as? [String: Any])?["message"] as? String) ?? "Codex couldn't finish that.")
             }
+            if let waiting = turns.removeValue(forKey: id) { waiting.finish(error) } else { ended[id] = error }
         default:
             break
         }

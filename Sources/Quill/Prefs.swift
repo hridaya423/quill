@@ -133,9 +133,9 @@ enum Prefs {
         set { store.set(newValue, forKey: "voiceSources") }
     }
 
-    static var distilledThrough: Int {
-        get { store.integer(forKey: "distilledThrough") }
-        set { store.set(newValue, forKey: "distilledThrough") }
+    static var learn: Bool {
+        get { store.object(forKey: "learn") as? Bool ?? true }
+        set { store.set(newValue, forKey: "learn") }
     }
 
     static var pane: String? {

@@ -13,7 +13,7 @@ final class AnthropicAgent: Agent {
     private var chosen: String
     private var previous: String?
     private var readable: [URL] = []
-    private var live: URLSessionDataTask?
+    private var live: Task<Void, Error>?
 
     let base: String
 
@@ -58,14 +58,21 @@ final class AnthropicAgent: Agent {
         return body
     }
 
-    func send(_ prompt: String, file: URL?, base: String, events: @escaping @MainActor (AgentEvent) -> Void) async throws {
+    func send(_ prompt: String, file: URL?, base: String, links: [URL], events: @escaping @MainActor (AgentEvent) -> Void) async throws {
+        let work = Task { try await exchange(prompt, doc: base, events: events) }
+        live = work
+        defer { if live == work { live = nil } }
+        try await withTaskCancellationHandler { try await work.value } onCancel: { work.cancel() }
+    }
+
+    private func exchange(_ prompt: String, doc: String, events: @escaping @MainActor (AgentEvent) -> Void) async throws {
         guard let key = Keychain.apiKey else {
-            throw AgentError(message: "Add your API key in Settings.")
+            throw AgentError(message: "Add your API key in Settings.", recovery: .settings)
         }
         var text = prompt
         if let previous { text = "Earlier in this session:\n\(previous)\n\n" + text }
         var messages: [[String: Any]] = [["role": "user", "content": text]]
-        let toolbox = Toolbox(doc: base, readable: readable, events: events)
+        let toolbox = Toolbox(doc: doc, readable: readable, events: events)
         var reply = ""
         events(.activity("Thinking"))
         for _ in 0..<12 {
@@ -79,15 +86,13 @@ final class AnthropicAgent: Agent {
             request.httpBody = try JSONSerialization.data(withJSONObject: body(messages))
 
             let (bytes, response) = try await URLSession.shared.bytes(for: request)
-            live = bytes.task
-            defer { live = nil }
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
             if status != 200 {
                 var raw = ""
                 for try await line in bytes.lines { raw += line }
                 let message = ((try? JSONSerialization.jsonObject(with: Data(raw.utf8))) as? [String: Any])
                     .flatMap { $0["error"] as? [String: Any] }?["message"] as? String
-                throw AgentError(message: status == 401 ? "That API key didn't work." : message.map(friendly) ?? "The API returned \(status).")
+                throw status == 401 ? AgentError(message: "That API key didn't work.", recovery: .settings) : message.map(failure) ?? AgentError(message: "The API returned \(status).")
             }
 
             var blocks: [Int: [String: Any]] = [:]
@@ -125,13 +130,13 @@ final class AnthropicAgent: Agent {
                     again = again || done.result.again
                 case "message_delta":
                     stop = (event["delta"] as? [String: Any])?["stop_reason"] as? String ?? stop
-                    if stop == "refusal" { throw AgentError(message: "Claude declined that one.") }
+                    if stop == "refusal" { throw AgentError(message: "Claude declined that one.", recovery: .none) }
                 case "message_stop":
-                    if stop == "max_tokens" { throw AgentError(message: "The answer ran past its length limit. Ask for a smaller change.") }
+                    if stop == "max_tokens" { throw AgentError(message: "The answer ran past its length limit. Ask for a smaller change.", recovery: .none) }
                     ended = true
                 case "error":
                     let message = (event["error"] as? [String: Any])?["message"] as? String
-                    throw AgentError(message: message.map(friendly) ?? "The API hit an error.")
+                    throw message.map(failure) ?? AgentError(message: "The API hit an error.")
                 default:
                     break
                 }
@@ -147,6 +152,6 @@ final class AnthropicAgent: Agent {
             messages.append(["role": "assistant", "content": blocks.keys.sorted().compactMap { blocks[$0] }.filter { $0["type"] as? String != "text" || !($0["text"] as? String ?? "").isEmpty }])
             messages.append(["role": "user", "content": results])
         }
-        throw AgentError(message: "That took too many steps. Try a narrower request.")
+        throw AgentError(message: "That took too many steps. Try a narrower request.", recovery: .none)
     }
 }

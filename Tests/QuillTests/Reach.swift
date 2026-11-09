@@ -22,7 +22,7 @@ struct Reach {
             var reply = ""
             var steps: [String] = []
             var read: [String] = []
-            try await agent.send(prompt(request, canEditFiles: agent.canEditFiles, briefing: Guide.briefing()), file: file, base: base) { e in
+            try await agent.send(prompt(request, canEditFiles: agent.canEditFiles, briefing: Guide.briefing()), file: file, base: base, links: []) { e in
                 switch e {
                 case .text(let t): reply += t
                 case .activity(let a): if steps.last != a { steps.append(a) }
@@ -102,7 +102,7 @@ struct Architecture {
         try await agent.prepare(cwd: file.deletingLastPathComponent(), readable: [root])
         let request = Request(words: "architecture diagram", title: "architecture", path: file.path, text: base, selection: nil, mode: .guided, folder: file.deletingLastPathComponent().path, root: root.path)
         var read: [String] = []
-        try await agent.send(prompt(request, canEditFiles: agent.canEditFiles, briefing: Guide.briefing()), file: file, base: base) { e in
+        try await agent.send(prompt(request, canEditFiles: agent.canEditFiles, briefing: Guide.briefing()), file: file, base: base, links: []) { e in
             switch e {
             case .proposed(let next): try? next.write(to: file, atomically: true, encoding: .utf8)
             case .read(let path): read.append(path)

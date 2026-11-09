@@ -28,10 +28,6 @@ enum Registry {
         var sha256: String?
     }
 
-    struct Unavailable: LocalizedError {
-        var errorDescription: String?
-    }
-
     static var platform: String {
         #if arch(arm64)
         "darwin-aarch64"
@@ -46,7 +42,7 @@ enum Registry {
     @MainActor static func argv(_ id: String, local: [String]?) async throws -> [String] {
         if let local, await Shell.find(local[0]) != nil { return local }
         guard let entry = try await catalog().agents.first(where: { $0.id == id }) else {
-            throw Unavailable(errorDescription: "\(id) is not in the ACP registry.")
+            throw AgentError(message: "\(id) is not in the ACP registry.", recovery: .another)
         }
         if let archive = entry.distribution.binary?[platform] {
             return [try await install(id, archive).path] + (archive.args ?? [])
@@ -54,7 +50,7 @@ enum Registry {
         if let npx = entry.distribution.npx {
             return ["npx", "-y", npx.package] + (npx.args ?? [])
         }
-        throw Unavailable(errorDescription: "\(id) has no build for this Mac.")
+        throw AgentError(message: "\(id) has no build for this Mac.", recovery: .another)
     }
 
     private static func catalog() async throws -> Catalog {
@@ -69,33 +65,44 @@ enum Registry {
         return try JSONDecoder().decode(Catalog.self, from: Data(contentsOf: saved))
     }
 
-    @MainActor private static func install(_ id: String, _ archive: Archive) async throws -> URL {
+    @MainActor static func install(_ id: String, _ archive: Archive) async throws -> URL {
         let folder = cache.appending(path: id).appending(path: archive.sha256 ?? archive.archive.deletingPathExtension().lastPathComponent)
         let command = folder.appending(path: archive.cmd).standardizedFileURL
         if FileManager.default.isExecutableFile(atPath: command.path) { return command }
         status?("Downloading the co-writer, once")
         let (download, _) = try await URLSession.shared.download(from: archive.archive)
+        try await Task.detached { try unpack(id, archive, from: download, into: folder) }.value
+        return command
+    }
+
+    nonisolated static func unpack(_ id: String, _ archive: Archive, from download: URL, into folder: URL) throws {
+        let fm = FileManager.default
+        defer { try? fm.removeItem(at: download) }
         if let sha = archive.sha256 {
-            let digest = SHA256.hash(data: try Data(contentsOf: download)).map { String(format: "%02x", $0) }.joined()
-            guard digest == sha.lowercased() else { throw Unavailable(errorDescription: "The \(id) download did not match its checksum.") }
+            let digest = SHA256.hash(data: try Data(contentsOf: download, options: .mappedIfSafe)).map { String(format: "%02x", $0) }.joined()
+            guard digest == sha.lowercased() else { throw AgentError(message: "The \(id) download did not match its checksum.", recovery: .another) }
         }
-        try? FileManager.default.removeItem(at: folder)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try fm.createDirectory(at: folder.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let staging = folder.deletingLastPathComponent().appending(path: ".unpack-\(UUID().uuidString)")
+        try fm.createDirectory(at: staging, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: staging) }
         let unpack = Process()
-        let name = archive.archive.lastPathComponent
-        if name.hasSuffix(".zip") {
+        if archive.archive.lastPathComponent.hasSuffix(".zip") {
             unpack.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
-            unpack.arguments = ["-x", "-k", download.path, folder.path]
+            unpack.arguments = ["-x", "-k", download.path, staging.path]
         } else {
             unpack.executableURL = URL(fileURLWithPath: "/usr/bin/tar")
-            unpack.arguments = ["-xf", download.path, "-C", folder.path]
+            unpack.arguments = ["-xf", download.path, "-C", staging.path]
         }
+        unpack.standardError = FileHandle.nullDevice
         try unpack.run()
         unpack.waitUntilExit()
-        guard unpack.terminationStatus == 0, FileManager.default.fileExists(atPath: command.path) else {
-            throw Unavailable(errorDescription: "Could not unpack \(id).")
+        let command = staging.appending(path: archive.cmd).standardizedFileURL
+        guard unpack.terminationStatus == 0, fm.fileExists(atPath: command.path) else {
+            throw AgentError(message: "Could not unpack \(id).", recovery: .another)
         }
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: command.path)
-        return command
+        try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: command.path)
+        try? fm.removeItem(at: folder)
+        try fm.moveItem(at: staging, to: folder)
     }
 }

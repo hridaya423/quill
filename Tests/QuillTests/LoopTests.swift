@@ -13,6 +13,11 @@ class ScriptedAgent: Agent {
     var edits: [(String) -> String]
     var reply = "Tightened the opening."
     var prompts: [String] = []
+    var links: [[URL]] = []
+    var pause: Duration = .zero
+    var cancels = 0
+    var finished = 0
+    private var stopped = false
 
     init(_ edits: [(String) -> String]) {
         self.edits = edits
@@ -20,17 +25,27 @@ class ScriptedAgent: Agent {
 
     func prepare(cwd: URL, readable: [URL]) async throws {}
     func choose(model: String) async throws {}
-    func cancel() {}
     func shutdown() {}
 
-    func send(_ prompt: String, file: URL?, base: String, events: @escaping @MainActor (AgentEvent) -> Void) async throws {
+    func cancel() {
+        cancels += 1
+        stopped = true
+    }
+
+    func send(_ prompt: String, file: URL?, base: String, links: [URL], events: @escaping @MainActor (AgentEvent) -> Void) async throws {
+        stopped = false
         prompts.append(prompt)
+        self.links.append(links)
         guard let file, !edits.isEmpty else { return }
         let edit = edits.removeFirst()
+        try await Task.sleep(for: pause)
+        if stopped { throw CancellationError() }
         let text = try String(contentsOf: file, encoding: .utf8)
         try edit(text).write(to: file, atomically: true, encoding: .utf8)
         try await Task.sleep(for: .milliseconds(200))
+        if stopped { throw CancellationError() }
         events(.text(reply))
+        finished += 1
     }
 }
 
@@ -98,7 +113,7 @@ struct LoopTests {
 
     @Test(.enabled(if: support != nil)) func aCrewMateThatFailsIsNamedInTheReply() async throws {
         final class Broke: ScriptedAgent {
-            override func send(_ prompt: String, file: URL?, base: String, events: @escaping @MainActor (AgentEvent) -> Void) async throws {
+            override func send(_ prompt: String, file: URL?, base: String, links: [URL], events: @escaping @MainActor (AgentEvent) -> Void) async throws {
                 throw NSError(domain: "codex", code: 1, userInfo: [NSLocalizedDescriptionKey: "You’ve hit your usage limit. Upgrade to Pro"])
             }
         }
