@@ -1,7 +1,6 @@
 dist/
 .astro/
 node_modules/
-.qa/
 .env
 .env.production
 .DS_Store

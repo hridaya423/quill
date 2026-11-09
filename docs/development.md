@@ -21,7 +21,7 @@ The script runs the app and core test suites with a temporary defaults suite and
 |---|---|
 | `QUILL_SNAPSHOTS=<dir> scripts/test.sh --filter Snapshots` | Renders every app and onboarding state, light and dark, to PNG files |
 | `QUILL_CREW=1 scripts/test.sh --filter liveCrewFills` | Sends a live Claude Code and Codex request that fills an outline from a Luma link |
-| `cd web && node build.mjs` | Builds the CodeMirror editor into `Sources/Quill/Brand/Editor` |
+| `cd web && npm ci && node build.mjs` | Builds the CodeMirror editor into `Sources/Quill/Brand/Editor` |
 | `scripts/icon.sh` | Renders the mark, the app icon, and the DMG background from `assets/brand` |
 | `python3 scripts/palette.py` | Checks APCA contrast and that the app and editor palettes match |
 

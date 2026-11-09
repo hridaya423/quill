@@ -2,6 +2,8 @@
 
 Date: 2026-10-31
 
+> Superseded in part. On 2026-11-02 the editor moved from `NSTextView` to CodeMirror 6 and ProseMark in a `WKWebView` (`web/`), and the package has no Swift dependencies. The Markdown parsing, the dissolve animation, and the frame and typing benchmarks described below no longer exist. `progress.md` records what was built after this plan.
+
 ## What Quill is
 
 A native Mac Markdown editor with a co-writing agent built in. You write. You hold right ⌥ and speak. The agent answers by editing the text in front of you, and you watch every change land.
