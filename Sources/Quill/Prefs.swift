@@ -143,6 +143,11 @@ enum Prefs {
         set { store.set(newValue, forKey: "settingsPane") }
     }
 
+    static var face: Face {
+        get { Face(rawValue: store.string(forKey: "face") ?? "") ?? .sans }
+        set { store.set(newValue.rawValue, forKey: "face") }
+    }
+
     static var talkKey: TalkKey {
         get { TalkKey(rawValue: store.string(forKey: "talkKey") ?? "") ?? .rightOption }
         set { store.set(newValue.rawValue, forKey: "talkKey") }
