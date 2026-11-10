@@ -227,6 +227,25 @@ struct Snapshots {
                 await shot("crew-command")
                 editor.chrome.commanding = false
                 ws.crew = []
+                let versions = ["We are building a tool that helps people write better.", "We build a tool for better writing.", "Lumen helps people write better."]
+                func versioned(_ count: Int, showing k: Int, _ name: String) async {
+                    let at = editor.text.buffer.range(of: editor.text.review.hunks[0].new)
+                    editor.text.offer([(at, zip(["Codex", "Claude Code", "Cursor"], versions).prefix(count).map { Version(by: $0, text: $1) })])
+                    if k > 0 { editor.text.flip(editor.text.review.hunks[0].id, to: k) }
+                    await editor.text.settled()
+                    editor.text.setSelectedRange(NSRange(location: editor.text.review.hunks[0].range.location + 4, length: 0))
+                    await shot(name)
+                    if k > 0 { editor.text.flip(editor.text.review.hunks[0].id, to: 0) }
+                    await editor.text.settled()
+                }
+                for width in [1240, 760] {
+                    w.setContentSize(NSSize(width: width, height: 820))
+                    let size = width == 1240 ? "" : "-narrow"
+                    await versioned(2, showing: 0, "review-versions\(size)")
+                    await versioned(2, showing: 1, "review-versions-flipped\(size)")
+                    await versioned(3, showing: 2, "review-versions-three\(size)")
+                }
+                w.setContentSize(NSSize(width: 1240, height: 820))
                 ws.revert()
                 ws.phase = .idle
                 try? await Task.sleep(for: .milliseconds(200))

@@ -725,6 +725,7 @@ final class EditorController: NSViewController {
     private(set) var text: Page!
     private var activeNote: Int?
     private var carded: Int?
+    private var cardShown = 0
     private var hovered: Int?
     private var overCard = false
     private var monitor: Any?
@@ -1106,8 +1107,9 @@ final class EditorController: NSViewController {
         if ws.focusID != id { ws.focusID = id }
         let hunk = id.flatMap { ws.review.hunk($0) }
         if hunk == nil { overCard = false }
-        guard hunk?.id != carded || hunk == nil else { return }
+        guard hunk?.id != carded || hunk?.shown != cardShown || hunk == nil else { return }
         carded = hunk?.id
+        cardShown = hunk?.shown ?? 0
         text.card(hunk)
     }
 

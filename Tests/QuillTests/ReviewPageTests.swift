@@ -251,6 +251,32 @@ import Testing
 }
 
 @MainActor
+@Test func theCardMarksTheVersionOnThePage() async throws {
+    Brand.register()
+    let ws = Workspace(vault: try Snapshots.vault())
+    let editor = EditorController(ws: ws)
+    let w = Snapshots.window(NSSize(width: 1240, height: 820), dark: false)
+    w.isReleasedWhenClosed = false
+    defer { w.close() }
+    w.contentViewController = editor
+    ws.refresh()
+    ws.open(try #require(ws.notes.first { $0.title == "pitch" }).url)
+    try await until { editor.text.buffer.length > 0 }
+    let hedge = editor.text.buffer.range(of: "We are basically trying to kind of build a tool that maybe helps people write better, in a way.")
+    let lead = "We are building a tool that helps people write better."
+    editor.text.play([Change(range: hedge, text: lead)], as: .agent(turn: 1, flags: [], by: "Codex"), turn: 1)
+    await editor.text.settled()
+    try await until(8) { !editor.text.isPlaying }
+    editor.text.offer([(NSRange(location: hedge.location, length: lead.utf16.count), [Version(by: "Codex", text: lead), Version(by: "Claude Code", text: "We build a tool for better writing.")])])
+    editor.text.setSelectedRange(NSRange(location: hedge.location + 4, length: 0))
+    let active = "document.querySelector('.cm-gloss-versions [aria-pressed=true]')?.textContent ?? ''"
+    try await until { (try? await editor.text.evaluateJavaScript(active) as? String) == "Codex" }
+    editor.text.flip(try #require(editor.text.review.hunks.first).id, to: 1)
+    try await until(8) { editor.text.text.contains("We build a tool for better writing.") && !editor.text.isPlaying }
+    try await until { (try? await editor.text.evaluateJavaScript(active) as? String) == "Claude Code" }
+}
+
+@MainActor
 struct EditorSnapshots {
     @Test(.enabled(if: Snapshots.dir != nil)) func reviewCardAtThreeWidths() async throws {
         Brand.register()
