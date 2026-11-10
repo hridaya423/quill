@@ -3,7 +3,7 @@ import { Decoration, EditorView, ViewPlugin, WidgetType, type ViewUpdate } from 
 import { local, place, post } from './bridge';
 
 export type HunkSpec = { id: number; from: number; to: number; flagged: boolean };
-export type CardSpec = { id: number; from: number; to: number; old: string; flags: string[]; by: string | null };
+export type CardSpec = { id: number; from: number; to: number; old: string; flags: string[]; by: string | null; versions: string[]; shown: number };
 type Hunks = { list: HunkSpec[]; focused: number | null };
 
 export const setHunks = StateEffect.define<Hunks>();
@@ -127,6 +127,7 @@ const gloss = ViewPlugin.fromClass(
   class {
     el: HTMLElement | null = null;
     shown: number | null = null;
+    whos: HTMLElement[] = [];
 
     constructor(readonly view: EditorView) {
       this.sync();
@@ -145,13 +146,26 @@ const gloss = ViewPlugin.fromClass(
         this.shown = null;
         return;
       }
-      if (this.shown !== spec.id || !this.el) {
+      if (this.shown === spec.id && this.el) this.whos.forEach((b, i) => b.setAttribute('aria-pressed', String(i === spec.shown)));
+      else {
         this.el?.remove();
         const el = document.createElement('div');
         el.className = 'cm-gloss';
         el.setAttribute('role', 'group');
         el.setAttribute('aria-label', spec.old ? `Replaced: ${spec.old}` : 'Added text');
-        if (spec.by) text(el, 'div', 'cm-gloss-by', spec.by);
+        this.whos = [];
+        if (spec.versions.length > 1) {
+          const line = document.createElement('div');
+          line.className = 'cm-gloss-by cm-gloss-versions';
+          spec.versions.forEach((name, i) => {
+            if (i) line.append(' · ');
+            const b = button(name, `Show ${name}’s version (← →)`, () => post({ type: 'flip', id: spec.id, to: i }));
+            b.setAttribute('aria-pressed', String(i === spec.shown));
+            line.appendChild(b);
+            this.whos.push(b);
+          });
+          el.appendChild(line);
+        } else if (spec.by) text(el, 'div', 'cm-gloss-by', spec.by);
         if (spec.old) text(el, 'div', 'cm-gloss-old', spec.old);
         else text(el, 'div', 'cm-gloss-added', 'Added');
         for (const flag of spec.flags) text(el, 'div', 'cm-gloss-flag', flag);

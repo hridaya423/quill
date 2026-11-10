@@ -282,12 +282,12 @@ const quill = {
   tint(from: number | null, to: number, base: number) {
     view.dispatch({ effects: setTint.of(from === null ? null : { from: mapPos(from, base), to: mapPos(to, base, -1) }) });
   },
-  play(edits: Edit[], base: number, token: number | null, turn: number | null) {
+  play(edits: Edit[], base: number, token: number | null, turn: number | null, quick = false) {
     play(view, mapped(edits, base), token, (set, t) => {
       group = turn ?? undefined;
       commitEdits(set, t);
       group = undefined;
-    });
+    }, quick);
   },
   land() { land(view, true); },
   titles(list: string[]) { titles = list; },

@@ -820,6 +820,9 @@ final class EditorController: NSViewController {
             self.overCard = false
             self.ws.keep([hunk])
         }
+        text.onFlip = { [weak self] id, to in
+            self?.text.flip(id, to: to)
+        }
         text.onRevert = { [weak self] id in
             guard let self, let hunk = self.ws.review.hunk(id) else { return }
             self.overCard = false
@@ -1019,6 +1022,10 @@ final class EditorController: NSViewController {
             }
             if enter, mods.isEmpty, !chrome.commanding, case .failed = ws.phase, ws.action != nil {
                 ws.act()
+                return nil
+            }
+            if event.keyCode == 123 || event.keyCode == 124, mods.isEmpty, !chrome.commanding,
+               (view.window?.firstResponder as? NSView)?.isDescendant(of: text) == true, ws.flip(event.keyCode == 124) {
                 return nil
             }
             if event.keyCode == 53 {

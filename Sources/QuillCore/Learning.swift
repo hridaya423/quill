@@ -10,13 +10,17 @@ public struct Exchange: Codable, Equatable, Sendable {
     public var proposed: String
     public var final: String
     public var outcome: Outcome
+    public var by: String?
+    public var offered: [String]?
 
-    public init(request: String, before: String, proposed: String, final: String, outcome: Outcome) {
+    public init(request: String, before: String, proposed: String, final: String, outcome: Outcome, by: String? = nil, offered: [String]? = nil) {
         self.request = request
         self.before = before
         self.proposed = proposed
         self.final = final
         self.outcome = outcome
+        self.by = by
+        self.offered = offered
     }
 }
 

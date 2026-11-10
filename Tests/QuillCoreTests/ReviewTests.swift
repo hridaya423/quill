@@ -158,3 +158,38 @@ private struct Doc {
     #expect(doc.substring(with: p) == "We are basically building a tool.")
     #expect(tells(in: "Moreover it works.\r\n\r\nIt is robust.").isEmpty)
 }
+
+@Test func flippingAVersionSwapsThePageTextAndShiftsLaterChanges() {
+    var d = Doc("We are basically building a tool. Writers lose hours.")
+    d.agent("basically building", "building")
+    d.agent("lose hours", "lose days")
+    let r = d.text.range(of: "building")
+    d.review.offer(r, in: NSString(string: d.string), [Version(by: "Claude Code", text: "building"), Version(by: "Codex", text: "making")])
+    #expect(d.review.hunks.count == 2)
+    let h = d.review.hunks[0]
+    #expect(h.versions.map(\.text) == ["building", "making"])
+    #expect(h.old == "basically building")
+    let change = d.review.flip(h.id, to: 1)!
+    d.text.replaceCharacters(in: change.range, with: change.text)
+    #expect(d.string == "We are making a tool. Writers lose days.")
+    #expect(d.shown(d.review.hunks[0]) == "making")
+    #expect(d.review.hunks[0].by == "Codex")
+    #expect(d.shown(d.review.hunks[1]) == "lose days")
+    #expect(d.review.accepted(d.string) == "We are basically building a tool. Writers lose hours.")
+    #expect(d.review.flip(h.id, to: 1) == nil)
+}
+
+@Test func typingInsideAChangeDropsItsOtherVersions() {
+    var d = Doc("We are basically building a tool.")
+    d.agent("basically building", "building")
+    d.review.offer(d.text.range(of: "building"), in: NSString(string: d.string), [Version(by: "Claude Code", text: "building"), Version(by: "Codex", text: "making")])
+    _ = d.type(NSRange(location: d.review.hunks[0].range.location + 2, length: 0), "-")
+    #expect(d.review.hunks[0].versions.isEmpty)
+}
+
+@Test func creditingAChangeNamesEveryAuthor() {
+    var d = Doc("We are basically building a tool.")
+    d.agent("basically building", "building")
+    d.review.credit(d.text.range(of: "building"), to: "Claude Code and Codex")
+    #expect(d.review.hunks.map(\.by) == ["Claude Code and Codex"])
+}

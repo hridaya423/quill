@@ -908,13 +908,14 @@ final class Workspace {
         reconcileDesk()
         while editor?.isPlaying == true || settle != nil { try? await Task.sleep(for: .milliseconds(50)) }
         guard let editor, !versions.isEmpty else { return }
-        let combined = stack(base: original, versions: [deskBase] + versions.map(\.1))
+        let (combined, forks) = stack(base: original, versions: [deskBase] + versions.map(\.1))
         let changes = merge(base: deskBase, current: editor.text, proposed: combined)
         deskBase = combined
         if let deskFile { try? combined.write(to: deskFile, atomically: true, encoding: .utf8) }
-        guard !changes.isEmpty else { return }
-        proposed = true
-        if firstChangeAt == nil { firstChangeAt = CFAbsoluteTimeGetCurrent() }
+        if !changes.isEmpty {
+            proposed = true
+            if firstChangeAt == nil { firstChangeAt = CFAbsoluteTimeGetCurrent() }
+        }
         let authors = changes.map { change -> String in
             let added = change.text.trimmingCharacters(in: .whitespacesAndNewlines)
             return versions.first { !added.isEmpty && $0.1.contains(added) }?.0.name ?? versions[0].0.name
@@ -932,6 +933,8 @@ final class Workspace {
             while editor.isPlaying { try? await Task.sleep(for: .milliseconds(50)) }
             placed += mine
         }
+        guard editor.text == combined else { return }
+        editor.offer(spans(forks, in: combined, names: [spec.name] + versions.map(\.0.name)))
     }
 
     private func settleTurn(id: Int, url: URL, failure: Error?, words: String) async {
@@ -1006,6 +1009,11 @@ final class Workspace {
             guard asked[h.turn] != nil, NSMaxRange(h.range) <= doc.length else { continue }
             var e = exchange(h, request: asked[h.turn]?.request ?? "", outcome: outcome, in: doc, at: h.range)
             if outcome == .reverted || outcome == .undone { e.final = e.before }
+            e.by = h.by
+            if h.versions.count > 1 {
+                e.offered = h.versions.map(\.by)
+                if outcome == .kept { Ledger.event("version-kept", detail: "\(h.by ?? "-") of \(h.versions.map(\.by).joined(separator: ", "))") }
+            }
             asked[h.turn]?.exchanges.append(e)
         }
         Ledger.event(outcome.rawValue, detail: "\(hunks.count)")
@@ -1068,6 +1076,14 @@ final class Workspace {
         guard let editor else { return nil }
         let sel = editor.selectedRange()
         return editor.review.hunks.first { NSIntersectionRange($0.range, sel).length > 0 || NSLocationInRange(sel.location, $0.range) || sel.location == NSMaxRange($0.range) }
+    }
+
+    @discardableResult
+    func flip(_ forward: Bool) -> Bool {
+        guard let editor, let h = focused, h.versions.count > 1, editor.selectedRange().length == 0 else { return false }
+        let n = h.versions.count
+        editor.flip(h.id, to: (h.shown + (forward ? 1 : n - 1)) % n)
+        return true
     }
 
     func step(_ forward: Bool) {

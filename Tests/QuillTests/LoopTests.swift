@@ -157,6 +157,98 @@ struct LoopTests {
         #expect(mate.prompts.first?.contains("fill those slots in place") == true)
     }
 
+    static let sentence = "We are basically trying to kind of build a tool that maybe helps people write better, in a way."
+    static let lead = "We build a tool that helps people write better."
+    static let mate = "We are building a writing tool."
+
+    func secondOpinion(_ mate: String = Self.mate) async throws -> (Workspace, Page, URL, Hunk) {
+        let lead = ScriptedAgent([{ $0.replacingOccurrences(of: Self.sentence, with: Self.lead).replacingOccurrences(of: "lose hours", with: "lose days") }])
+        let other = ScriptedAgent([{ $0.replacingOccurrences(of: Self.sentence, with: mate) }])
+        let (ws, text, note) = try await setup(lead)
+        ws.crew = ["codex"]
+        ws.mates["codex"] = other
+        ws.ask("make the first sentence confident")
+        await settle(ws)
+        ws.crew = []
+        let first = try #require(ws.review.hunks.min { $0.range.location < $1.range.location })
+        return (ws, text, note, first)
+    }
+
+    @Test(.enabled(if: support != nil)) func twoMatesRewritingOneSentenceGiveOneChangeWithTwoVersions() async throws {
+        let (ws, text, _, h) = try await secondOpinion()
+        defer { ws.quit() }
+        #expect(ws.review.hunks.count == 2)
+        #expect(h.versions.map(\.by) == ["Claude Code", "Codex"])
+        #expect(h.shown == 0 && h.by == "Claude Code")
+        #expect(text.text.contains(Self.lead))
+        #expect(ws.focused?.id == h.id)
+        #expect(ws.flip(true))
+        await until { text.text.contains(Self.mate) }
+        await text.settled()
+        let flipped = try #require(ws.review.hunk(h.id))
+        #expect(flipped.by == "Codex" && flipped.shown == 1)
+        #expect(text.buffer.substring(with: flipped.range) == flipped.new)
+        let later = try #require(ws.review.hunks.first { $0.id != h.id })
+        #expect(text.buffer.substring(with: later.range) == "days")
+        #expect(ws.review.accepted(text.text) == Self.original)
+    }
+
+    @Test(.enabled(if: support != nil)) func keepingAFlippedChangeSavesTheShownVersionAndRecordsItsAuthor() async throws {
+        let (ws, text, note, h) = try await secondOpinion()
+        defer { ws.quit() }
+        text.flip(h.id, to: 1)
+        await until { text.text.contains(Self.mate) }
+        await text.settled()
+        ws.keep()
+        ws.flushSave()
+        let disk = try String(contentsOf: note, encoding: .utf8)
+        #expect(disk.contains(Self.mate) && !disk.contains(Self.lead) && disk.contains("lose days"))
+        let record = try #require(Ledger.read(TurnRecord.self, from: Ledger.turns).last)
+        let chosen = try #require(record.exchanges.first { $0.offered != nil })
+        #expect(chosen.by == "Codex")
+        #expect(chosen.offered == ["Claude Code", "Codex"])
+        #expect(chosen.outcome == .kept)
+        let events = Ledger.read(EventRecord.self, from: Ledger.events)
+        #expect(events.last { $0.event == "version-kept" }?.detail == "Codex of Claude Code, Codex")
+    }
+
+    @Test(.enabled(if: support != nil)) func revertingAFlippedChangeRestoresTheOriginal() async throws {
+        let (ws, text, note, h) = try await secondOpinion()
+        defer { ws.quit() }
+        text.flip(h.id, to: 1)
+        await until { text.text.contains(Self.mate) }
+        await text.settled()
+        ws.revert()
+        await until { text.text == Self.original }
+        ws.flushSave()
+        #expect(try String(contentsOf: note, encoding: .utf8) == Self.original)
+    }
+
+    @Test(.enabled(if: support != nil)) func undoTakesBackTheFlipAndThenTheWholeRequest() async throws {
+        let (ws, text, _, h) = try await secondOpinion()
+        defer { ws.quit() }
+        text.flip(h.id, to: 1)
+        await until { text.text.contains(Self.mate) }
+        await text.settled()
+        text.undo(nil)
+        await until { text.text.contains(Self.lead) }
+        #expect(ws.review.hunk(h.id)?.shown == 0)
+        text.undo(nil)
+        await until { text.text == Self.original }
+        #expect(ws.review.isEmpty)
+    }
+
+    @Test(.enabled(if: support != nil)) func theSameAnswerFromTwoMatesIsOneChangeCreditedToBoth() async throws {
+        let (ws, text, _, h) = try await secondOpinion(Self.lead)
+        defer { ws.quit() }
+        #expect(text.text.contains(Self.lead))
+        let hunks = ws.review.hunks.sorted { $0.range.location < $1.range.location }
+        #expect(hunks.allSatisfy { $0.versions.isEmpty })
+        #expect(h.by == "Claude Code and Codex")
+        #expect(hunks.dropLast().allSatisfy { $0.by == "Claude Code and Codex" })
+        #expect(hunks.last?.by == "Claude Code")
+    }
+
     @Test(.enabled(if: support != nil)) func keptChangesReachTheVaultOnlyAfterReview() async throws {
         let agent = ScriptedAgent([{ $0.replacingOccurrences(of: "We are basically trying to kind of build a tool that maybe helps", with: "We build a tool that helps") }])
         let (ws, text, note) = try await setup(agent)

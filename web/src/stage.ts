@@ -84,7 +84,7 @@ function visible(view: EditorView, pos: number) {
   return coords.top >= box.top + 96 && coords.bottom <= box.bottom - 96;
 }
 
-export async function play(view: EditorView, set: ChangeSet, token: number | null, commit: (set: ChangeSet, token: number | null) => void) {
+export async function play(view: EditorView, set: ChangeSet, token: number | null, commit: (set: ChangeSet, token: number | null) => void, quick = false) {
   land(view, true);
   count = 0;
   set.iterChanges(() => { count += 1; });
@@ -109,7 +109,7 @@ export async function play(view: EditorView, set: ChangeSet, token: number | nul
     if (first < 0) first = fromA;
     if (toA > fromA) cuts.push({ from: fromA, to: toA });
   });
-  if (!visible(view, first)) {
+  if (!quick && !visible(view, first)) {
     const block = view.lineBlockAt(first);
     const box = view.scrollDOM;
     const top = Math.max(0, block.top + view.documentTop - box.getBoundingClientRect().top + box.scrollTop - box.clientHeight * 0.4);
@@ -119,10 +119,10 @@ export async function play(view: EditorView, set: ChangeSet, token: number | nul
   }
   if (cuts.length) {
     view.dispatch({ effects: setScene.of({ cuts, lifting: false, typed: [] }) });
-    await wait(240);
+    await wait(quick ? 90 : 240);
     if (!busy || committed) return;
     view.dispatch({ effects: setScene.of({ ...view.state.field(scene)!, lifting: true }) });
-    await wait(300);
+    await wait(quick ? 140 : 300);
     if (!busy || committed) return;
   }
   const typed: Typed[] = [];
@@ -139,7 +139,7 @@ export async function play(view: EditorView, set: ChangeSet, token: number | nul
   }
   view.dispatch({ effects: setScene.of({ cuts: [], lifting: false, typed }) });
   const longest = Math.max(...typed.map((t) => t.to - t.from));
-  const total = Math.min(800, Math.max(160, longest * 16));
+  const total = quick ? Math.min(260, Math.max(100, longest * 6)) : Math.min(800, Math.max(160, longest * 16));
   const start = performance.now();
   const tick = () => {
     if (!busy) return;

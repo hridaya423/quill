@@ -296,6 +296,9 @@ html, body {
 .cm-gloss button:hover, .cm-note-card button:hover { color: var(--ink); }
 .cm-gloss button:active, .cm-note-card button:active { transform: scale(0.97); }
 .cm-gloss button:focus-visible, .cm-note-card button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 3px; }
+.cm-gloss-versions { color: var(--soft); }
+.cm-gloss .cm-gloss-versions button { font: inherit; color: var(--soft); }
+.cm-gloss .cm-gloss-versions button[aria-pressed="true"], .cm-gloss .cm-gloss-versions button:hover { color: var(--ink); }
 
 .cm-editor .cm-note {
   text-decoration: underline dotted;

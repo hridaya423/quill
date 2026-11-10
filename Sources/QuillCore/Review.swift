@@ -9,6 +9,18 @@ public struct Hunk: Equatable, Sendable, Identifiable {
     public var flags: [String]
     public var touched: Bool
     public var by: String?
+    public var versions: [Version] = []
+    public var shown = 0
+}
+
+public struct Version: Equatable, Sendable {
+    public var by: String
+    public var text: String
+
+    public init(by: String, text: String) {
+        self.by = by
+        self.text = text
+    }
 }
 
 public struct Review: Equatable, Sendable {
@@ -75,12 +87,42 @@ public struct Review: Equatable, Sendable {
             if lo0 >= hlo, hi0 <= hhi {
                 h.range.length += delta
                 h.touched = true
+                h.versions = []
                 return h
             }
             crossed.append(h)
             return nil
         }
         return crossed
+    }
+
+    public mutating func offer(_ r: NSRange, in doc: NSString, _ versions: [Version]) {
+        guard let near = hunks.first(where: { $0.range.location <= NSMaxRange(r) && NSMaxRange($0.range) >= r.location }) else { return }
+        agent(r, before: doc, after: doc, turn: near.turn, by: versions[0].by)
+        guard let i = hunks.firstIndex(where: { $0.range.location <= r.location && NSMaxRange($0.range) >= NSMaxRange(r) }) else { return }
+        let h = hunks[i]
+        let head = doc.substring(with: NSRange(location: h.range.location, length: r.location - h.range.location))
+        let tail = doc.substring(with: NSRange(location: NSMaxRange(r), length: NSMaxRange(h.range) - NSMaxRange(r)))
+        hunks[i].versions = versions.map { Version(by: $0.by, text: head + $0.text + tail) }
+        hunks[i].shown = 0
+    }
+
+    public mutating func credit(_ r: NSRange, to by: String) {
+        for i in hunks.indices where hunks[i].range.location <= NSMaxRange(r) && NSMaxRange(hunks[i].range) >= r.location {
+            hunks[i].by = by
+        }
+    }
+
+    public mutating func flip(_ id: Int, to k: Int) -> Change? {
+        guard let i = hunks.firstIndex(where: { $0.id == id }), hunks[i].versions.indices.contains(k), k != hunks[i].shown else { return nil }
+        let h = hunks[i], v = h.versions[k]
+        let delta = v.text.utf16.count - h.range.length
+        for j in hunks.indices where j != i && hunks[j].range.location >= NSMaxRange(h.range) { hunks[j].range.location += delta }
+        hunks[i].range.length += delta
+        hunks[i].new = v.text
+        hunks[i].by = v.by
+        hunks[i].shown = k
+        return Change(range: h.range, text: v.text)
     }
 
     public mutating func remove(_ id: Int) -> Hunk? {

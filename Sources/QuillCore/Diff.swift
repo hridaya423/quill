@@ -187,7 +187,13 @@ func fillable(_ line: String) -> Bool {
     line.wholeMatch(of: /\s*(([-*+]|\d+[.)])\s*)?(\[ \]\s*)?([^:\n]{1,32}:\s*)?(\.\.\.|…|_+|TBD|TODO|\?+)?\s*/) != nil
 }
 
-public func stack(base: String, versions: [String]) -> String {
+public struct Fork: Sendable {
+    public var line: Int
+    public var base: [String]
+    public var options: [(who: [Int], lines: [String])]
+}
+
+public func stack(base: String, versions: [String]) -> (text: String, forks: [Fork]) {
     struct Hunk { var lo: Int; var hi: Int; var lines: [String]; var who: Int }
     let old = base.components(separatedBy: "\n")
     var hunks: [Hunk] = []
@@ -214,7 +220,7 @@ public func stack(base: String, versions: [String]) -> String {
         }
     }
     hunks.sort { ($0.lo, $0.hi, $0.who) < ($1.lo, $1.hi, $1.who) }
-    var out: [String] = []
+    var out: [String] = [], forks: [Fork] = []
     var at = 0, k = 0
     while k < hunks.count {
         var group = [hunks[k]]
@@ -238,16 +244,45 @@ public func stack(base: String, versions: [String]) -> String {
             }
             return lines + old[p..<hi]
         }
-        if authors.count == 1 {
+        guard authors.count > 1 else {
             out += region(authors[0])
-        } else if old[lo..<hi].allSatisfy(fillable) {
-            out += interleave(Array(old[lo..<hi]), authors.map(region))
-        } else {
-            out += region(authors[0])
+            continue
         }
+        var options: [(who: [Int], lines: [String])] = []
+        for who in authors {
+            let lines = region(who)
+            if let i = options.firstIndex(where: { $0.lines == lines }) { options[i].who.append(who) } else { options.append(([who], lines)) }
+        }
+        if options.count > 1, old[lo..<hi].allSatisfy(fillable) {
+            out += interleave(Array(old[lo..<hi]), authors.map(region))
+            continue
+        }
+        forks.append(Fork(line: out.count, base: Array(old[lo..<hi]), options: options))
+        out += options[0].lines
     }
     out += old[at...]
-    return out.joined(separator: "\n")
+    return (out.joined(separator: "\n"), forks)
+}
+
+public func spans(_ forks: [Fork], in text: String, names: [String]) -> [(range: NSRange, versions: [Version])] {
+    let lines = text.components(separatedBy: "\n")
+    let doc = text as NSString
+    return forks.compactMap { f in
+        let tail = f.line + f.options[0].lines.count < lines.count ? "\n" : ""
+        let joined = { (l: [String]) in l.isEmpty ? "" : l.joined(separator: "\n") + tail }
+        let texts = f.options.map { joined($0.lines) }
+        let start = lines[..<f.line].reduce(0) { $0 + $1.utf16.count + 1 }
+        let length = texts[0].utf16.count
+        guard start + length <= doc.length, doc.substring(with: NSRange(location: start, length: length)) == texts[0] else { return nil }
+        let all = [joined(f.base)] + texts
+        let head = all.dropFirst().reduce(all[0]) { $0.commonPrefix(with: $1) }.count
+        let rest = all.map { String($0.dropFirst(head).reversed()) }
+        let foot = rest.dropFirst().reduce(rest[0]) { $0.commonPrefix(with: $1) }.count
+        let trim = texts.map { String($0.dropFirst(head).dropLast(foot)) }
+        let lead = texts[0].prefix(head).utf16.count
+        let range = NSRange(location: start + lead, length: trim[0].utf16.count)
+        return (range, zip(f.options, trim).map { Version(by: $0.who.map { names[$0] }.formatted(.list(type: .and)), text: $1) })
+    }
 }
 
 func indent(_ s: String) -> Int { s.prefix { $0 == " " || $0 == "\t" }.count }

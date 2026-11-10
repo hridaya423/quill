@@ -42,6 +42,7 @@ final class Page: WKWebView {
     var onPlayed: ((Int) -> Void)?
     var onKeep: ((Int) -> Void)?
     var onRevert: ((Int) -> Void)?
+    var onFlip: ((Int, Int) -> Void)?
     var onCardHover: ((Bool) -> Void)?
     var onApplyNote: ((Int) -> Void)?
     var onDismissNote: ((Int) -> Void)?
@@ -138,7 +139,8 @@ final class Page: WKWebView {
     func card(_ hunk: Hunk?) {
         carded = hunk?.id
         guard let hunk else { return once("card", "quill.card(null, 0)") }
-        let spec: [String: Any] = ["id": hunk.id, "from": hunk.range.location, "to": NSMaxRange(hunk.range), "old": hunk.old, "flags": hunk.flags, "by": hunk.by ?? NSNull()]
+        let spec: [String: Any] = ["id": hunk.id, "from": hunk.range.location, "to": NSMaxRange(hunk.range), "old": hunk.old, "flags": hunk.flags, "by": hunk.by ?? NSNull(),
+                                   "versions": hunk.versions.map(\.by), "shown": hunk.shown]
         once("card", "quill.card(\(json(spec)), \(version))")
     }
 
@@ -185,6 +187,24 @@ final class Page: WKWebView {
         }
         isPlaying = true
         call("quill.play(\(edits(ordered)), \(version), \(token.map(String.init) ?? "null"), \(group.map(String.init) ?? "null"))")
+    }
+
+    func offer(_ found: [(range: NSRange, versions: [Version])]) {
+        guard !found.isEmpty else { return }
+        var next = review
+        for f in found {
+            if f.versions.count == 1 { next.credit(f.range, to: f.versions[0].by) } else { next.offer(f.range, in: buffer, f.versions) }
+        }
+        setReview(next)
+    }
+
+    func flip(_ id: Int, to k: Int) {
+        var next = review
+        guard !isPlaying, let change = next.flip(id, to: k) else { return }
+        let token = remember("Switch Version", before: review, after: next)
+        setSelectedRange(NSRange(location: change.range.location, length: 0))
+        isPlaying = true
+        call("quill.play(\(edits([change])), \(version), \(token), null, true)")
     }
 
     func land() {
@@ -328,6 +348,8 @@ final class Page: WKWebView {
             if let id = body["id"] as? Int { onKeep?(id) }
         case "revert":
             if let id = body["id"] as? Int { onRevert?(id) }
+        case "flip":
+            if let id = body["id"] as? Int, let to = body["to"] as? Int { onFlip?(id, to) }
         case "cardHover":
             onCardHover?(body["on"] as? Bool ?? false)
         case "applyNote":
