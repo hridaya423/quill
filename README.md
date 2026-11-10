@@ -85,6 +85,8 @@ Select text first, and "this" means the selection. Ask a question, and the co-wr
 | ⌘Z | Take back the whole request |
 | ⌘P | Find a note |
 | ⌘F | Find in the note |
+| ⌥⌘F | Find and replace in the note |
+| ⌘E | Find the selected words |
 | ⌘N | New note |
 | ⌘, | Settings |
 

@@ -71,6 +71,14 @@ struct ShellTests {
         try await until { editor.text.selectedRange().location == 12 }
         NSApp.sendAction(find.items.first { $0.title == "Find Previous" }!.action!, to: editor, from: nil)
         try await until { editor.text.selectedRange().location == 4 }
+        #expect(find.items.contains { $0.title == "Find and Replace…" && $0.keyEquivalent == "f" && $0.keyEquivalentModifierMask == [.command, .option] })
+        #expect(find.items.contains { $0.title == "Use Selection for Find" && $0.keyEquivalent == "e" && $0.keyEquivalentModifierMask == .command })
+        NSApp.sendAction(find.items.first { $0.title == "Find and Replace…" }!.action!, to: editor, from: nil)
+        try await until { (try? await editor.text.evaluateJavaScript("getComputedStyle(document.querySelector('.cm-search [name=replace]')).display")) as? String != "none" }
+        editor.text.setSelectedRange(NSRange(location: 0, length: 3))
+        try await until { editor.text.selectedRange() == NSRange(location: 0, length: 3) }
+        NSApp.sendAction(find.items.first { $0.title == "Use Selection for Find" }!.action!, to: editor, from: nil)
+        try await until { (try? await editor.text.evaluateJavaScript("document.querySelector('.cm-search [name=search]').value")) as? String == "one" }
     }
 
     @Test func pillNamesTheChosenTalkKey() async throws {

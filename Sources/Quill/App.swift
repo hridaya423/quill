@@ -258,8 +258,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let findMenu = NSMenu(title: "Find")
         [
             item("Find…", #selector(EditorController.findInNote(_:)), .find),
+            item("Find and Replace…", #selector(EditorController.replaceInNote(_:)), .replace),
             item("Find Next", #selector(EditorController.findNextInNote(_:)), "g"),
             item("Find Previous", #selector(EditorController.findPreviousInNote(_:)), "g", [.command, .shift]),
+            item("Use Selection for Find", #selector(EditorController.findSelection(_:)), .findSelection),
             item("Jump to Selection", #selector(EditorController.revealSelection(_:)), "j"),
         ].forEach(findMenu.addItem)
         let spelling = NSMenu(title: "Spelling and Grammar")
@@ -876,15 +878,12 @@ final class EditorController: NSViewController {
         text.face(face.rawValue)
     }
 
-    @objc func findInNote(_ sender: Any?) { press("f") }
-    @objc func findNextInNote(_ sender: Any?) { press("g") }
-    @objc func findPreviousInNote(_ sender: Any?) { press("g", shift: true) }
+    @objc func findInNote(_ sender: Any?) { text.find(.show) }
+    @objc func replaceInNote(_ sender: Any?) { text.find(.replace) }
+    @objc func findNextInNote(_ sender: Any?) { text.find(.next) }
+    @objc func findPreviousInNote(_ sender: Any?) { text.find(.previous) }
+    @objc func findSelection(_ sender: Any?) { text.find(.selection) }
     @objc func revealSelection(_ sender: Any?) { text.reveal(text.selectedRange()) }
-
-    private func press(_ key: String, shift: Bool = false) {
-        let code = key.uppercased().unicodeScalars.first!.value
-        text.call("quill.view.contentDOM.dispatchEvent(new KeyboardEvent('keydown', {key: '\(shift ? key.uppercased() : key)', keyCode: \(code), metaKey: true, shiftKey: \(shift), bubbles: true, cancelable: true}))")
-    }
 
     @objc func zoomIn(_ sender: Any?) { zoom(text.pageZoom * 1.1) }
     @objc func zoomOut(_ sender: Any?) { zoom(text.pageZoom / 1.1) }
