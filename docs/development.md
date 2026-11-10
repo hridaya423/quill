@@ -15,7 +15,7 @@ open build/Quill.app
 scripts/test.sh
 ```
 
-The script runs the app and core test suites with a temporary defaults suite and a temporary support folder.
+The script runs the app and core test suites with a temporary support folder and a defaults suite named `app.quill.test.<pid>`, deleted when the run ends. Two runs at once do not share state.
 
 | Command | Result |
 |---|---|

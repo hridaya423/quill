@@ -2,6 +2,6 @@
 set -eu
 cd "$(dirname "$0")/.."
 support=$(mktemp -d "${TMPDIR:-/tmp}/quill-test.XXXXXX")
-trap 'rm -rf "$support"' EXIT
-defaults delete app.quill.test >/dev/null 2>&1 || true
-QUILL_DEFAULTS=app.quill.test QUILL_SUPPORT="$support" swift test "$@"
+domain="app.quill.test.$$"
+trap 'rm -rf "$support"; defaults delete "$domain" >/dev/null 2>&1 || true' EXIT
+QUILL_DEFAULTS="$domain" QUILL_SUPPORT="$support" swift test "$@"

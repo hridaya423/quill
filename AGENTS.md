@@ -11,7 +11,7 @@ python3 scripts/palette.py
 python3 scripts/brandcheck.py
 ```
 
-`scripts/test.sh` sets `QUILL_DEFAULTS` and `QUILL_SUPPORT` so tests never touch your defaults or support folder. Set `QUILL_VAULT` to keep a run out of `~/Quill`. If `swift build` fails on a `metal` path inside `.build`, pass `--scratch-path "$(mktemp -d)"`.
+`scripts/test.sh` sets `QUILL_DEFAULTS` and `QUILL_SUPPORT` so tests never touch your defaults or support folder. Each run gets its own defaults suite, `app.quill.test.<pid>`, so runs can overlap. Set `QUILL_VAULT` to keep a run out of `~/Quill`. If `swift build` fails on a `metal` path inside `.build`, pass `--scratch-path "$(mktemp -d)"`.
 
 ## Rules
 
