@@ -83,3 +83,10 @@ import Testing
     #expect(habitualTells(notes) == ["Em dash"])
     #expect(habitualTells(["Just one — here."]).isEmpty)
 }
+
+@Test func newRulesAreToldInTheWritersTerms() {
+    let old = "- Keep sentences short. Example: “We ship.”"
+    let new = "- Keep sentences short. Example: “We ship.”\n- Cut hedges like maybe. Example: “We build.”\n- Lead with the verb."
+    #expect(addedRules(old: old, new: new) == ["Cut hedges like maybe.", "Lead with the verb."])
+    #expect(addedRules(old: new, new: old).isEmpty)
+}

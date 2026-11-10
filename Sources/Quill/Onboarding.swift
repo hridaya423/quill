@@ -930,6 +930,7 @@ struct Onboarding: View {
     private func advance() {
         switch run.step {
         case .overture, .folder:
+            Prefs.learn = run.learn
             ws.switchVault(run.chosen)
             if run.learn { readNotes() }
             go(run.learn ? .voice : .talk)

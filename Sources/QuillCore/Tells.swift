@@ -33,7 +33,7 @@ public func tells(in text: String) -> [Tell] {
             found.append(Tell(kind: kind, phrase: ns.substring(with: m.range)))
         }
     }
-    for paragraph in text.components(separatedBy: "\n\n") {
+    for paragraph in paragraphs(text) {
         let p = paragraph as NSString
         let hits = tierTwo.matches(in: paragraph, range: NSRange(location: 0, length: p.length))
         if hits.count >= 2 {
@@ -64,7 +64,7 @@ public func habitualTells(_ texts: [String]) -> Set<String> {
 }
 
 public func changedParagraphs(base: String, proposed: String) -> (before: String, after: String) {
-    let a = base.components(separatedBy: "\n\n"), b = proposed.components(separatedBy: "\n\n")
+    let a = paragraphs(base), b = paragraphs(proposed)
     let diff = b.difference(from: a)
     var removed: [String] = [], inserted: [String] = []
     for change in diff {

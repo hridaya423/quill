@@ -98,12 +98,17 @@ public struct Review: Equatable, Sendable {
     }
 }
 
+private let blank = try! NSRegularExpression(pattern: "(?:\r?\n){2,}")
+
+public func paragraphs(_ text: String) -> [String] {
+    text.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n\n")
+}
+
 public func paragraph(around r: NSRange, in doc: NSString) -> NSRange {
-    let start = r.location == 0 ? NSNotFound : doc.range(of: "\n\n", options: .backwards, range: NSRange(location: 0, length: r.location)).location
-    let lo = start == NSNotFound ? 0 : start + 2
+    let s = doc as String
+    let lo = blank.matches(in: s, range: NSRange(location: 0, length: r.location)).last.map { NSMaxRange($0.range) } ?? 0
     let tail = NSMaxRange(r)
-    let end = doc.range(of: "\n\n", range: NSRange(location: tail, length: doc.length - tail)).location
-    let hi = end == NSNotFound ? doc.length : end
+    let hi = blank.firstMatch(in: s, range: NSRange(location: tail, length: doc.length - tail))?.range.location ?? doc.length
     return NSRange(location: lo, length: max(0, hi - lo))
 }
 

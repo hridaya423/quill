@@ -50,7 +50,7 @@ struct Live {
         defer { agent.shutdown() }
         try await agent.prepare(cwd: cwd, readable: [])
         var reply = ""
-        try await agent.send("\(request):\n\n\(paragraph)\n\nReply with only the edited paragraph. Do not edit files.", file: nil, base: "") { e in
+        try await agent.send("\(request):\n\n\(paragraph)\n\nReply with only the edited paragraph. Do not edit files.", file: nil, base: "", links: []) { e in
             if case .text(let t) = e { reply += t }
         }
         return reply.trimmingCharacters(in: .whitespacesAndNewlines)

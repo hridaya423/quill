@@ -34,6 +34,12 @@ struct Line: Identifiable, Equatable {
     var failed = false
 }
 
+struct Reads: Equatable {
+    var place: String
+    var links: [URL]
+    var hosts: [String] { links.compactMap(Links.site) }
+}
+
 struct Asked {
     var id = UUID().uuidString
     var note: String
@@ -62,7 +68,10 @@ final class Workspace {
     @ObservationIgnored private var rescan = false
     var current: URL?
     var phase: Phase = .idle {
-        didSet { remedy = nil }
+        didSet {
+            remedy = nil
+            recovery = .none
+        }
     }
     var level: Float = 0
     var margin: [MarginNote] = []
@@ -70,6 +79,9 @@ final class Workspace {
     var transcript: [URL: [Line]] = [:]
     var installed: [String: Bool] = [:]
     var remedy: (label: String, action: () -> Void)?
+    var recovery: Recovery = .none
+    var excluded: Set<URL> = []
+    var learned: [String] = []
     var busy = false
     var live = ""
     var sources: [URL] = []
@@ -112,7 +124,10 @@ final class Workspace {
     @ObservationIgnored private var matesBriefed: [String: String] = [:]
     @ObservationIgnored private var signed: String?
     @ObservationIgnored private var absent: [String] = []
-    @ObservationIgnored lazy var keeper = VoiceKeeper(vault: home ? vault : voiceHome(), spec: spec)
+    @ObservationIgnored private var working: Task<Void, Never>?
+    @ObservationIgnored private var runs: [Task<(AgentSpec, String)?, Never>] = []
+    @ObservationIgnored private var last: (words: String, mode: Mode)?
+    @ObservationIgnored lazy var keeper = makeKeeper()
     @ObservationIgnored let listener = Listener()
     @ObservationIgnored var turnStarted: CFAbsoluteTime = 0
     @ObservationIgnored var firstChangeAt: CFAbsoluteTime?
@@ -201,9 +216,21 @@ final class Workspace {
         swapAgent()
     }
 
+    private func makeKeeper() -> VoiceKeeper {
+        let spec = spec
+        let keeper = VoiceKeeper(vault: home ? vault : voiceHome()) { spec.make() }
+        keeper.onLearned = { [weak self] rules in self?.learned = rules }
+        return keeper
+    }
+
+    func forgetLearned() {
+        keeper.forget()
+    }
+
     private func swapAgent() {
         endTurn()
-        keeper.spec = spec
+        let spec = spec
+        keeper.make = { spec.make() }
         briefed = nil
         agent.shutdown()
         agent = spec.make()
@@ -243,8 +270,9 @@ final class Workspace {
         watch()
         warm()
         checkAgents()
-        keeper = VoiceKeeper(vault: home ? vault : voiceHome(), spec: spec)
-        if home, !FileManager.default.fileExists(atPath: keeper.url.path) || Date.now.timeIntervalSince1970 - Prefs.measuredAt > 86_400 {
+        keeper = makeKeeper()
+        learned = []
+        if home, Prefs.learn, !FileManager.default.fileExists(atPath: keeper.url.path) || Date.now.timeIntervalSince1970 - Prefs.measuredAt > 86_400 {
             Task { await measure() }
         }
         let last = (home ? Prefs.last : Prefs.last(in: vault.path)).map { URL(fileURLWithPath: $0) }
@@ -605,6 +633,36 @@ final class Workspace {
         return f
     }
 
+    func reads(for draft: String) -> Reads {
+        guard let editor else { return Reads(place: "the note", links: []) }
+        let doc = editor.buffer
+        let sel = editor.selectedRange()
+        let around = sel.length > 0 ? sel : paragraph(around: NSRange(location: min(sel.location, doc.length), length: 0), in: doc)
+        let passage = around.length > 0 ? doc.substring(with: around) : ""
+        return Reads(place: sel.length > 0 ? "the selection" : "the note", links: Links.found(in: [draft, passage]))
+    }
+
+    func exclude(_ link: URL) {
+        excluded.insert(link)
+    }
+
+    var fallback: AgentSpec? {
+        AgentSpec.all.first { $0.id != agentID && !$0.api && available($0) == true }
+    }
+
+    func recover() {
+        guard let last else { return }
+        switch recovery {
+        case .none: return
+        case .retry: ask(last.words, mode: last.mode)
+        case .another:
+            guard let fallback else { return }
+            agentID = fallback.id
+            ask(last.words, mode: last.mode)
+        case .signIn, .settings: showSettings(.cowriters)
+        }
+    }
+
     func finishedPlaying(_ count: Int) {
         if !busy, case .applying = phase { phase = .done(review.hunks.count) }
     }
@@ -615,13 +673,14 @@ final class Workspace {
             if words.isEmpty { phase = .idle }
             return
         }
+        last = (words, override ?? mode)
         if available(spec) == false {
             let spec = spec
             Task { [weak self] in
                 guard let self else { return }
                 for binary in spec.binaries { installed[binary] = await Shell.find(binary) != nil }
                 if available(spec) == false {
-                    fail("\(spec.name) needs \(spec.need). Install it, or choose another co-writer.", remedy: ("Choose…", { [weak self] in self?.showSettings(.cowriters) }))
+                    fail("\(spec.name) needs \(spec.need). Install it, or choose another co-writer.", remedy: ("Choose…", { [weak self] in self?.showSettings(.cowriters) }), recovery: .signIn)
                 } else {
                     ask(words, mode: override)
                 }
@@ -641,7 +700,9 @@ final class Workspace {
         let title = url.deletingPathExtension().lastPathComponent
         let fm = FileManager.default
         for stale in (try? fm.contentsOfDirectory(at: desk, includingPropertiesForKeys: nil)) ?? [] { try? fm.removeItem(at: stale) }
-        let room = desk.appending(path: Self.key(url))
+        turn += 1
+        let id = turn
+        let room = desk.appending(path: "\(Self.key(url))-\(id)")
         try? fm.createDirectory(at: room, withIntermediateDirectories: true)
         let file = room.appending(path: "\(title).md")
         do { try text.write(to: file, atomically: true, encoding: .utf8) } catch {
@@ -653,14 +714,13 @@ final class Workspace {
         let sel = editor.selectedRange()
         let selection = sel.length > 0 ? (text as NSString).substring(with: sel) : nil
         let crewing = mode == .guided ? company : []
-        let links = Links.found(in: [words, selection ?? "", text])
+        let links = reads(for: words).links.filter { !excluded.contains($0) }
+        excluded = []
         var request = Request(words: words, title: title, path: file.path, text: text, selection: selection, mode: mode,
                               peers: crewing.map(\.name), folder: url.deletingLastPathComponent().path, root: vault.path)
         signed = crewing.isEmpty ? nil : spec.name
         absent = []
         busy = true
-        turn += 1
-        let id = turn
         asked[id] = Asked(note: url.lastPathComponent, request: words, mode: mode, agent: agentID)
         held = []
         holding = true
@@ -676,8 +736,8 @@ final class Workspace {
         firstChangeAt = nil
         phase = .thinking(sel.length > 0 ? "Reading the selection" : "Reading the note", words: words)
         let agent = agent
-        Task {
-            var failure: String?
+        working = Task {
+            var failure: Error?
             do {
                 Registry.status = { [weak self] note in
                     guard let self, case .thinking(_, let w) = phase else { return }
@@ -691,15 +751,16 @@ final class Workspace {
                 }
                 let lead = spec.name
                 let runs = crewing.map { mate in
-                    Task { await self.run(mate, request, title: title, voice: voice, peers: [lead] + crewing.filter { $0 != mate }.map(\.name)) }
+                    Task { await self.run(mate, request, id: id, title: title, voice: voice, peers: [lead] + crewing.filter { $0 != mate }.map(\.name)) }
                 }
+                self.runs = runs
                 try await agent.prepare(cwd: desk, readable: reachable)
                 sync()
                 guard turn == id else { return }
                 let brief = agent.conversation == nil || agent.conversation != briefed
                 var body = prompt(request, canEditFiles: agent.canEditFiles, voice: voice, briefing: brief ? Guide.briefing() : nil)
                 for attempt in 0..<2 {
-                    try await agent.send(body, file: file, base: deskBase) { event in
+                    try await agent.send(body, file: file, base: deskBase, links: links) { event in
                         guard self.turn == id else { return }
                         switch event {
                         case .activity(let a):
@@ -740,16 +801,16 @@ final class Workspace {
                     await stackCrew(versions, original: text)
                 }
             } catch {
-                failure = error.localizedDescription
+                failure = error
             }
             guard turn == id else { return }
             await settleTurn(id: id, url: url, failure: failure, words: words, mode: mode)
         }
     }
 
-    private func run(_ mate: AgentSpec, _ request: Request, title: String, voice: String?, peers: [String]) async -> (AgentSpec, String)? {
+    private func run(_ mate: AgentSpec, _ request: Request, id: Int, title: String, voice: String?, peers: [String]) async -> (AgentSpec, String)? {
         let fm = FileManager.default
-        let dir = desk.appending(path: "crew/\(mate.id)")
+        let dir = desk.appending(path: "crew-\(id)/\(mate.id)")
         try? fm.removeItem(at: dir)
         try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
         let file = dir.appending(path: "\(title).md")
@@ -762,13 +823,15 @@ final class Workspace {
         var version = request.text
         do {
             try await agent.prepare(cwd: dir, readable: reachable)
+            guard turn == id else { return nil }
             let brief = agent.conversation == nil || agent.conversation != matesBriefed[mate.id]
             let body = prompt(asked, canEditFiles: agent.canEditFiles, voice: voice, briefing: brief ? Guide.briefing() : nil)
-            try await agent.send(body, file: file, base: request.text) { event in
+            try await agent.send(body, file: file, base: request.text, links: request.sources.compactMap { URL(string: $0.url) }) { event in
                 if case .proposed(let next) = event { version = next }
             }
             matesBriefed[mate.id] = agent.conversation
         } catch {
+            guard turn == id else { return nil }
             Ledger.event("crew-failed", detail: "\(mate.id): \(error.localizedDescription)")
             let why = error.localizedDescription.split(separator: ".").first.map { "\($0)." } ?? "it stopped."
             absent.append("\(mate.name) couldn't answer: \(why)")
@@ -808,21 +871,26 @@ final class Workspace {
         }
     }
 
-    private func settleTurn(id: Int, url: URL, failure: String?, words: String, mode: Mode) async {
+    private func settleTurn(id: Int, url: URL, failure: Error?, words: String, mode: Mode) async {
         reconcileDesk()
         while editor?.isPlaying == true || settle != nil {
             try? await Task.sleep(for: .milliseconds(50))
         }
         busy = false
         deskFile = nil
+        working = nil
+        runs = []
         editor?.present(nil)
         flushSave()
         let latency = firstChangeAt.map { $0 - turnStarted }
         Log.turn(words: words, agent: agentID, total: CFAbsoluteTimeGetCurrent() - turnStarted, firstChange: latency)
         defer { close(id) }
         if let failure {
-            transcript[url, default: []].append(Line(words: words, reply: failure, failed: true))
-            phase = .failed(failure)
+            let message = failure.localizedDescription
+            transcript[url, default: []].append(Line(words: words, reply: message, failed: true))
+            phase = .failed(message)
+            let cause = (failure as? AgentError)?.recovery ?? .retry
+            recovery = cause == .another && fallback == nil ? .retry : cause
             return
         }
         let raw = reply.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -889,7 +957,7 @@ final class Workspace {
         guard !a.exchanges.isEmpty || !a.held.isEmpty || a.retried else { return }
         Ledger.append(TurnRecord(id: a.id, at: .now, note: a.note, request: a.request, mode: a.mode.rawValue,
                                  agent: a.agent, held: a.held, retried: a.retried, exchanges: a.exchanges), to: Ledger.turns)
-        if !a.exchanges.isEmpty { keeper.distillIfDue() }
+        if !a.exchanges.isEmpty, Prefs.learn { keeper.distillIfDue() }
     }
 
     func keep(_ hunks: [Hunk]? = nil) {
@@ -936,9 +1004,10 @@ final class Workspace {
         editor.reveal(next.range)
     }
 
-    func fail(_ message: String, remedy: (String, () -> Void)? = nil) {
+    func fail(_ message: String, remedy: (String, () -> Void)? = nil, recovery: Recovery = .none) {
         phase = .failed(message)
         self.remedy = remedy.map { (label: $0.0, action: $0.1) }
+        self.recovery = recovery
     }
 
     func cancelTurn() {
@@ -948,6 +1017,10 @@ final class Workspace {
 
     func endTurn() {
         guard busy else { return }
+        working?.cancel()
+        working = nil
+        runs.forEach { $0.cancel() }
+        runs = []
         agent.cancel()
         mates.values.forEach { $0.cancel() }
         let id = turn
@@ -1017,19 +1090,41 @@ final class Workspace {
 }
 
 enum Log {
-    static func turn(words: String, agent: String, total: Double, firstChange: Double?) {
-        let dir = ProcessInfo.processInfo.environment["QUILL_SUPPORT"] == nil
+    static let cap = 5_000_000
+    static let dir: URL = {
+        let d = ProcessInfo.processInfo.environment["QUILL_SUPPORT"] == nil
             ? FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask)[0].appending(path: "Logs/Quill")
             : Ledger.dir
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let file = dir.appending(path: "turns.tsv")
-        let line = "\(ISO8601DateFormatter().string(from: Date()))\t\(agent)\t\(String(format: "%.2f", total))\t\(firstChange.map { String(format: "%.2f", $0) } ?? "-")\t\(words.replacingOccurrences(of: "\t", with: " ").replacingOccurrences(of: "\n", with: " "))\n"
-        if let h = try? FileHandle(forWritingTo: file) {
-            _ = try? h.seekToEnd()
-            h.write(Data(line.utf8))
-            try? h.close()
-        } else {
-            try? line.write(to: file, atomically: true, encoding: .utf8)
+        try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+        return d
+    }()
+    private static let lock = NSLock()
+
+    static func append(_ data: Data, to name: String) {
+        append(data, to: dir.appending(path: name))
+    }
+
+    static func append(_ data: Data, to file: URL) {
+        lock.withLock {
+            let fm = FileManager.default
+            let size = (try? fm.attributesOfItem(atPath: file.path)[.size] as? Int) ?? 0
+            if size > 0, size + data.count > cap {
+                let old = file.appendingPathExtension("1")
+                try? fm.removeItem(at: old)
+                try? fm.moveItem(at: file, to: old)
+            }
+            if let h = try? FileHandle(forWritingTo: file) {
+                _ = try? h.seekToEnd()
+                h.write(data)
+                try? h.close()
+            } else {
+                try? data.write(to: file)
+            }
         }
+    }
+
+    static func turn(words: String, agent: String, total: Double, firstChange: Double?) {
+        let line = "\(ISO8601DateFormatter().string(from: Date()))\t\(agent)\t\(String(format: "%.2f", total))\t\(firstChange.map { String(format: "%.2f", $0) } ?? "-")\t\(words.replacingOccurrences(of: "\t", with: " ").replacingOccurrences(of: "\n", with: " "))\n"
+        append(Data(line.utf8), to: "turns.tsv")
     }
 }
