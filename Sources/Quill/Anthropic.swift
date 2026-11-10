@@ -92,7 +92,7 @@ final class AnthropicAgent: Agent {
                 for try await line in bytes.lines { raw += line }
                 let message = ((try? JSONSerialization.jsonObject(with: Data(raw.utf8))) as? [String: Any])
                     .flatMap { $0["error"] as? [String: Any] }?["message"] as? String
-                throw status == 401 ? AgentError(message: "That API key didn't work.", recovery: .settings) : message.map(failure) ?? AgentError(message: "The API returned \(status).")
+                throw status == 401 ? AgentError(message: "That API key didn't work.", recovery: .settings) : message.map { failure($0) } ?? AgentError(message: "The API returned \(status).")
             }
 
             var blocks: [Int: [String: Any]] = [:]
@@ -136,7 +136,7 @@ final class AnthropicAgent: Agent {
                     ended = true
                 case "error":
                     let message = (event["error"] as? [String: Any])?["message"] as? String
-                    throw message.map(failure) ?? AgentError(message: "The API hit an error.")
+                    throw message.map { failure($0) } ?? AgentError(message: "The API hit an error.")
                 default:
                     break
                 }

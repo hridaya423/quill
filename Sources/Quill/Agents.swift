@@ -112,8 +112,8 @@ struct AgentSpec: Identifiable, Hashable {
     @MainActor func make() -> Agent {
         let preferred = Prefs.model(id) ?? defaultModel
         return switch kind {
-        case .acp(let argv): ACPAgent(launch: { argv }, preferred: preferred)
-        case .registry(let agent, let local, _): ACPAgent(launch: { try await Registry.argv(agent, local: local) }, preferred: preferred)
+        case .acp(let argv): ACPAgent(name: name, launch: { argv }, preferred: preferred)
+        case .registry(let agent, let local, _): ACPAgent(name: name, launch: { try await Registry.argv(agent, local: local) }, preferred: preferred)
         case .codex(let argv): CodexAgent(argv: argv, preferred: preferred)
         case .api:
             if let host = URL(string: Prefs.endpoint)?.host, host.hasSuffix("anthropic.com") {
@@ -187,13 +187,15 @@ final class RPC {
     var onRequest: ((String, [String: Any]) -> [String: Any])?
     var onNotify: ((String, [String: Any]) -> Void)?
     var onExit: (() -> Void)?
+    private let name: String
     private let process: Process
     private let input: FileHandle
     private var buffer = Data()
     private var nextID = 0
     private var waiting: [Int: CheckedContinuation<Message, Error>] = [:]
 
-    init(_ process: Process) throws {
+    init(_ process: Process, name: String) throws {
+        self.name = name
         self.process = process
         let stdin = Pipe(), stdout = Pipe(), stderr = Pipe()
         process.standardInput = stdin
@@ -236,7 +238,7 @@ final class RPC {
     }
 
     private func died() {
-        for (_, c) in waiting { c.resume(throwing: AgentError(message: "The co-writer stopped. Check that it's installed and signed in.", recovery: .another)) }
+        for (_, c) in waiting { c.resume(throwing: AgentError(message: "\(name) stopped. Check that it's installed and signed in.", recovery: .another)) }
         waiting = [:]
         onExit?()
     }
@@ -268,7 +270,7 @@ final class RPC {
             } else if let id = m["id"] as? Int, let c = waiting.removeValue(forKey: id) {
                 if let error = m["error"] as? [String: Any] {
                     let detail = (error["data"] as? [String: Any])?["message"] as? String
-                    c.resume(throwing: failure(detail ?? error["message"] as? String ?? "The co-writer hit an error."))
+                    c.resume(throwing: failure(detail ?? error["message"] as? String ?? "\(name) hit an error.", by: name))
                 } else {
                     c.resume(returning: Message(body: m["result"] as? [String: Any] ?? [:]))
                 }
@@ -277,9 +279,9 @@ final class RPC {
     }
 }
 
-func failure(_ raw: String) -> AgentError {
+func failure(_ raw: String, by name: String = "Your co-writer") -> AgentError {
     if ["auth", "log in", "login"].contains(where: raw.localizedCaseInsensitiveContains) {
-        return AgentError(message: "The co-writer needs you to sign in. Run it once in Terminal to log in.", recovery: .signIn)
+        return AgentError(message: "\(name) needs you to sign in. Run it once in Terminal to log in.", recovery: .signIn)
     }
     let message = raw.count > 160 ? String(raw.prefix(157)) + "…" : raw
     let spent = ["usage limit", "rate limit", "quota", "credit"].contains(where: raw.localizedCaseInsensitiveContains)
@@ -325,6 +327,7 @@ func choices(from configOptions: Any?, id: String) -> (current: String?, options
 
 @MainActor
 final class ACPAgent: Agent {
+    let name: String
     let launch: () async throws -> [String]
     let canEditFiles = true
     var conversation: String? { session }
@@ -351,7 +354,8 @@ final class ACPAgent: Agent {
         }
     }
 
-    init(launch: @escaping () async throws -> [String], preferred: String?) {
+    init(name: String = "Your co-writer", launch: @escaping () async throws -> [String], preferred: String?) {
+        self.name = name
         self.launch = launch
         self.preferred = preferred
     }
@@ -368,7 +372,7 @@ final class ACPAgent: Agent {
 
     private func boot(cwd: URL) async throws {
         rpc?.stop()
-        let rpc = try RPC(await Shell.process(try await launch(), cwd: cwd))
+        let rpc = try RPC(await Shell.process(try await launch(), cwd: cwd), name: name)
         self.rpc = rpc
         self.cwd = cwd
         rpc.onRequest = { [weak self] method, params in self?.answer(method, params) ?? [:] }
@@ -382,7 +386,7 @@ final class ACPAgent: Agent {
             "clientInfo": ["name": "Quill", "version": "0.2"],
         ])
         let created = try await rpc.request("session/new", ["cwd": cwd.path, "mcpServers": []])
-        guard let id = created["sessionId"] as? String else { throw AgentError(message: "The co-writer didn't open a session.") }
+        guard let id = created["sessionId"] as? String else { throw AgentError(message: "\(name) didn't open a session.") }
         session = id
         adopt(created["configOptions"])
         if let preferred, model?.id != preferred, models.contains(where: { $0.id == preferred }) {
@@ -420,9 +424,9 @@ final class ACPAgent: Agent {
             _ = await previous.result
             stuck.cancel()
         }
-        guard let cwd else { throw AgentError(message: "The co-writer isn't ready yet.") }
+        guard let cwd else { throw AgentError(message: "\(name) isn't ready yet.") }
         try await prepare(cwd: cwd, readable: readable)
-        guard let session, let rpc else { throw AgentError(message: "The co-writer isn't ready yet.") }
+        guard let session, let rpc else { throw AgentError(message: "\(name) isn't ready yet.") }
         let turn = Turn(file: file, hosts: Set(links.compactMap(Links.site)), events: events)
         live = turn
         let call = Task { Message(body: try await rpc.request("session/prompt", ["sessionId": session, "prompt": [["type": "text", "text": prompt]]])) }
@@ -433,7 +437,7 @@ final class ACPAgent: Agent {
         }
         let result = try await call.value.body
         if result["stopReason"] as? String == "refusal" {
-            throw AgentError(message: "The co-writer declined that one.", recovery: .none)
+            throw AgentError(message: "\(name) declined that one.", recovery: .none)
         }
     }
 
@@ -561,7 +565,7 @@ final class CodexAgent: Agent {
 
     private func boot(cwd: URL) async throws {
         rpc?.stop()
-        let rpc = try RPC(await Shell.process(argv, cwd: cwd))
+        let rpc = try RPC(await Shell.process(argv, cwd: cwd), name: "Codex")
         self.rpc = rpc
         self.cwd = cwd
         rpc.onRequest = { method, _ in
@@ -660,7 +664,7 @@ final class CodexAgent: Agent {
             guard let id = t?["id"] as? String else { return }
             var error: Error?
             if t?["status"] as? String == "failed" {
-                error = failure(((t?["error"] as? [String: Any])?["message"] as? String) ?? "Codex couldn't finish that.")
+                error = failure(((t?["error"] as? [String: Any])?["message"] as? String) ?? "Codex couldn't finish that.", by: "Codex")
             }
             if let waiting = turns.removeValue(forKey: id) { waiting.finish(error) } else { ended[id] = error }
         default:

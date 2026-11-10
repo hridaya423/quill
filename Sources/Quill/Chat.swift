@@ -102,7 +102,7 @@ final class ChatAgent: Agent {
                 for try await line in bytes.lines { raw += line }
                 let json = (try? JSONSerialization.jsonObject(with: Data(raw.utf8))) as? [String: Any]
                 let message = (json?["error"] as? [String: Any])?["message"] as? String ?? json?["message"] as? String
-                throw status == 401 ? AgentError(message: "That API key didn't work.", recovery: .settings) : message.map(failure) ?? AgentError(message: "The API returned \(status).")
+                throw status == 401 ? AgentError(message: "That API key didn't work.", recovery: .settings) : message.map { failure($0) } ?? AgentError(message: "The API returned \(status).")
             }
             var said = ""
             var calls: [Int: (id: String, name: String, arguments: String)] = [:]
@@ -113,7 +113,7 @@ final class ChatAgent: Agent {
                 if payload == "[DONE]" { break }
                 guard let event = try? JSONSerialization.jsonObject(with: Data(payload.utf8)) as? [String: Any] else { continue }
                 if let error = event["error"] as? [String: Any] {
-                    throw (error["message"] as? String).map(failure) ?? AgentError(message: "The API hit an error.")
+                    throw (error["message"] as? String).map { failure($0) } ?? AgentError(message: "The API hit an error.")
                 }
                 guard let choice = (event["choices"] as? [[String: Any]])?.first else { continue }
                 finish = choice["finish_reason"] as? String ?? finish

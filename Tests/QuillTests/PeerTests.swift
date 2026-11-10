@@ -137,6 +137,16 @@ struct PeerTests {
         #expect(try String(contentsOf: file, encoding: .utf8) == "new")
     }
 
+    @Test(.timeLimit(.minutes(1))) func aCoWriterThatDiesSaysItsName() async throws {
+        let (dir, _) = try peer("")
+        let named = ACPAgent(name: "Claude Code", launch: { ["/bin/sh", "-c", "read x"] }, preferred: nil)
+        defer { named.shutdown() }
+        let error = await #expect(throws: AgentError.self) { try await named.prepare(cwd: dir, readable: []) }
+        #expect(error?.message == "Claude Code stopped. Check that it's installed and signed in.")
+        #expect(failure("Please log in").message == "Your co-writer needs you to sign in. Run it once in Terminal to log in.")
+        #expect(failure("Please log in", by: "Codex").message == "Codex needs you to sign in. Run it once in Terminal to log in.")
+    }
+
     @Test(.timeLimit(.minutes(1))) func anACPPeerThatSendsJunkStillFinishes() async throws {
         let (dir, script) = try peer(acpPeer)
         let agent = ACPAgent(launch: { ["/usr/bin/python3", "-u", script.path] }, preferred: nil)
