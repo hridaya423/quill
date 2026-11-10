@@ -22,6 +22,10 @@ final class Page: WKWebView {
     private var crossed: [Hunk] = []
     private(set) var top = 0
     private(set) var shift: CGFloat = 0
+    private var restoring = false
+    private var settings: [String: String] = [:]
+    private var carded: Int?
+    private var margin: (list: [MarginNote], active: Int?, busy: Bool) = ([], nil, false)
 
     var focused: Int? {
         didSet { if focused != oldValue { pushHunks() } }
@@ -100,7 +104,8 @@ final class Page: WKWebView {
     }
 
     func face(_ name: String) {
-        call("quill.face(\(json(name)))")
+        settings["face"] = "quill.face(\(json(name)))"
+        call(settings["face"]!)
     }
 
     func paragraph(at location: Int) -> NSRange {
@@ -121,16 +126,19 @@ final class Page: WKWebView {
     }
 
     func titles(_ list: [String]) {
-        call("quill.titles(\(json(list)))")
+        settings["titles"] = "quill.titles(\(json(list)))"
+        call(settings["titles"]!)
     }
 
     func card(_ hunk: Hunk?) {
+        carded = hunk?.id
         guard let hunk else { return once("card", "quill.card(null, 0)") }
         let spec: [String: Any] = ["id": hunk.id, "from": hunk.range.location, "to": NSMaxRange(hunk.range), "old": hunk.old, "flags": hunk.flags, "by": hunk.by ?? NSNull()]
         once("card", "quill.card(\(json(spec)), \(version))")
     }
 
     func notes(_ list: [MarginNote], active: Int?, busy: Bool) {
+        margin = (list, active, busy)
         let specs = list.filter { NSMaxRange($0.range) <= buffer.length }.map { note -> [String: Any] in
             ["id": note.id, "from": note.range.location, "to": NSMaxRange(note.range), "lens": note.lens ?? NSNull(), "note": note.note]
         }
@@ -196,17 +204,55 @@ final class Page: WKWebView {
         onResolve?(gone.filter { !$0.touched }, .kept)
         onResolve?(gone.filter(\.touched), .rewritten)
         call("quill.mark(\(token))")
+        advance(from: gone.map(\.range.location).min()!)
     }
 
     func revert(_ hunks: [Hunk]) {
         var next = review
         let gone = hunks.compactMap { next.remove($0.id) }
         guard !gone.isEmpty else { return }
-        let token = remember(gone.count == 1 ? "Revert Change" : "Revert Changes", before: review, after: next)
+        let changes = gone.map { Change(range: $0.range, text: $0.old) }.sorted { $0.range.location < $1.range.location }
+        let base = version
+        let after = next.hunks.sorted { $0.range.location < $1.range.location }
+        let target = after.first { $0.range.location >= changes[0].range.location } ?? after.first
+        var shifted = next
+        for c in changes.reversed() { shifted.user(c.range, length: c.text.utf16.count) }
+        let token = remember(gone.count == 1 ? "Revert Change" : "Revert Changes", before: review, after: shifted)
         setReview(next)
         onResolve?(gone, .reverted)
-        let changes = gone.map { Change(range: $0.range, text: $0.old) }.sorted { $0.range.location < $1.range.location }
-        call("quill.apply(\(edits(changes)), \(version), \(token))")
+        call("quill.apply(\(edits(changes)), \(base), \(token))")
+        review = shifted
+        guard let target, let moved = shifted.hunk(target.id) else { return }
+        selection = NSRange(location: moved.range.location, length: 0)
+        call("quill.select(\(target.range.location), \(target.range.location), \(base))")
+        call("quill.reveal(\(target.range.location), \(base))")
+    }
+
+    enum Find: String { case show, replace, next, previous, selection }
+
+    func find(_ action: Find) {
+        call("quill.find('\(action.rawValue)')")
+    }
+
+    @objc func performFindPanelAction(_ sender: Any?) {
+        let actions: [UInt: Find] = [1: .show, 2: .next, 3: .previous, 7: .selection, 12: .replace]
+        find(actions[UInt((sender as? NSMenuItem)?.tag ?? 1)] ?? .show)
+    }
+
+    func focusFirst() {
+        guard let first = review.hunks.min(by: { $0.range.location < $1.range.location }) else { return }
+        go(to: first)
+    }
+
+    private func advance(from at: Int) {
+        let hunks = review.hunks.sorted { $0.range.location < $1.range.location }
+        guard let next = hunks.first(where: { $0.range.location >= at }) ?? hunks.first else { return }
+        go(to: next)
+    }
+
+    private func go(to hunk: Hunk) {
+        setSelectedRange(NSRange(location: hunk.range.location, length: 0))
+        reveal(hunk.range)
     }
 
     @objc func undo(_ sender: Any?) { call("quill.undo()") }
@@ -255,6 +301,7 @@ final class Page: WKWebView {
         switch type {
         case "ready":
             ready = true
+            if restoring { restore() }
             let scripts = queued
             queued = []
             for script in scripts { evaluateJavaScript(script, completionHandler: nil) }
@@ -298,6 +345,21 @@ final class Page: WKWebView {
         default:
             break
         }
+    }
+
+    private func restore() {
+        restoring = false
+        generation += 1
+        version = 0
+        steps = [:]
+        sent = [:]
+        call("quill.load(\(json(text)), \(generation), \(selection.location), \(top), \(shift))")
+        for script in settings.values { call(script) }
+        if !editable { call("quill.editable(false)") }
+        call("quill.select(\(selection.location), \(NSMaxRange(selection)), 0)")
+        pushHunks()
+        card(carded.flatMap { review.hunk($0) })
+        notes(margin.list, active: margin.active, busy: margin.busy)
     }
 
     private func changed(_ body: [String: Any]) {
@@ -374,5 +436,13 @@ extension Page: WKNavigationDelegate {
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
         let stays = action.targetFrame?.isMainFrame == false || action.request.url?.standardizedFileURL.path == Brand.url("Editor")?.appending(path: "index.html").standardizedFileURL.path
         decisionHandler(stays ? .allow : .cancel)
+    }
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        ready = false
+        restoring = true
+        queued = []
+        isPlaying = false
+        reload()
     }
 }

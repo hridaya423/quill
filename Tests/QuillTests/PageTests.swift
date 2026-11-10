@@ -145,14 +145,13 @@ struct PageTests {
         try await until { (try? await page.evaluateJavaScript("!!document.querySelector('.cm-html img')") as? Bool) == true }
         let result = try await js(page, """
             (() => {
-              const kept = new Set(['href', 'src', 'alt', 'title', 'width', 'height', 'colspan', 'rowspan', 'open', 'controls', 'sandbox', 'loading', 'referrerpolicy']);
+              const kept = new Set(['href', 'src', 'alt', 'title', 'width', 'height', 'colspan', 'rowspan', 'open', 'controls']);
               const extra = [];
               for (const el of document.querySelectorAll('.cm-html *')) for (const a of el.attributes) if (!kept.has(a.name)) extra.push(el.tagName + ' ' + a.name);
-              const frame = document.querySelector('.cm-html iframe');
-              return JSON.stringify({ extra, sandbox: frame ? frame.getAttribute('sandbox') : 'no iframe', main: !!document.querySelector('.cm-html main') });
+              return JSON.stringify({ extra, frame: !!document.querySelector('.cm-html iframe'), main: !!document.querySelector('.cm-html main') });
             })()
             """) as? String
-        #expect(result == "{\"extra\":[],\"sandbox\":\"allow-scripts allow-popups\",\"main\":false}", "\(result ?? "")")
+        #expect(result == "{\"extra\":[],\"frame\":false,\"main\":false}", "\(result ?? "")")
     }
 
     @Test func typingCostsLessThanAFrame() async throws {

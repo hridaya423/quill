@@ -2,8 +2,8 @@ import { ChangeSet, Compartment, EditorSelection, EditorState, StateEffect, Tran
 import { EditorView, drawSelection, dropCursor, keymap } from '@codemirror/view';
 import { defaultKeymap, history, indentWithTab, invertedEffects, isolateHistory, redo, undo } from '@codemirror/commands';
 import { autocompletion, closeBrackets, closeBracketsKeymap, completionKeymap, type CompletionContext } from '@codemirror/autocomplete';
-import { bracketMatching, foldGutter, foldKeymap, forceParsing, indentOnInput } from '@codemirror/language';
-import { searchKeymap } from '@codemirror/search';
+import { bracketMatching, codeFolding, foldKeymap, forceParsing, indentOnInput } from '@codemirror/language';
+import { SearchQuery, findNext, findPrevious, getSearchQuery, openSearchPanel, search, searchKeymap, setSearchQuery } from '@codemirror/search';
 import { lintKeymap } from '@codemirror/lint';
 import { markdown } from '@codemirror/lang-markdown';
 import { GFM } from '@lezer/markdown';
@@ -44,6 +44,7 @@ let titles: string[] = [];
 let scrolling = 0;
 let lastSteps: Step[] = [];
 let waiting: Record<string, Payload> | null = null;
+let held: Record<string, unknown>[] | null = null;
 
 function mapped(edits: Edit[], base: number): ChangeSet {
   const length = base < log.length ? log[base].length : view.state.doc.length;
@@ -55,6 +56,11 @@ function mapped(edits: Edit[], base: number): ChangeSet {
 function mapPos(pos: number, base: number, assoc = 1) {
   for (const cs of log.slice(base)) pos = cs.mapPos(pos, assoc);
   return Math.min(pos, view.state.doc.length);
+}
+
+function send(m: Record<string, unknown>) {
+  if (held) held.push(m);
+  else post(m);
 }
 
 const bridge = EditorView.updateListener.of((u) => {
@@ -72,11 +78,11 @@ const bridge = EditorView.updateListener.of((u) => {
     version += 1;
     const changes: Edit[] = [];
     u.changes.iterChanges((fromA, toA, _fromB, _toB, inserted) => changes.push([fromA, toA, inserted.toString()]));
-    post({ type: 'change', generation, version, changes, steps, kind, anchor, head });
+    send({ type: 'change', generation, version, changes, steps, kind, anchor, head });
   } else if (steps.length) {
-    post({ type: 'change', generation, version, changes: [], steps, kind, anchor, head });
+    send({ type: 'change', generation, version, changes: [], steps, kind, anchor, head });
   } else if (u.selectionSet) {
-    post({ type: 'select', generation, anchor, head });
+    send({ type: 'select', generation, anchor, head });
   }
 });
 
@@ -137,7 +143,7 @@ const setup = [
     ...lintKeymap,
     indentWithTab,
   ]),
-  foldGutter(),
+  codeFolding(),
 ];
 
 nested(() => [language, setup, nestedBlocks, ornaments(() => {}), prosemarkBaseThemeSetup(), EditorView.lineWrapping]);
@@ -146,6 +152,8 @@ reviewRanges((state) => pending(state));
 const extensions = [
   language,
   setup,
+  search({ top: true }),
+  EditorState.phrases.of({ next: 'Next', previous: 'Previous', all: 'All', 'match case': 'Match case', regexp: 'Regex', 'by word': 'Whole word', replace: 'Replace', 'replace all': 'Replace all', close: 'Close' }),
   blocks,
   history(),
   invertedEffects.of((tr) =>
@@ -198,12 +206,20 @@ function travel(v: EditorView, back: boolean) {
   const turn = lastSteps.find((s) => s.group !== undefined)?.group;
   if (turn === undefined) return true;
   for (;;) {
+    const mark = { log: log.length, version };
+    held = [];
     lastSteps = [];
-    if (!go(v)) break;
-    if (lastSteps.find((s) => s.group !== undefined)?.group !== turn) {
-      undoBack(v);
+    const moved = go(v);
+    const same = moved && lastSteps.find((s) => s.group !== undefined)?.group === turn;
+    if (moved && !same) undoBack(v);
+    const sent = held;
+    held = null;
+    if (!same) {
+      log.length = mark.log;
+      version = mark.version;
       break;
     }
+    sent.forEach(post);
   }
   return true;
 }
@@ -285,6 +301,19 @@ const quill = {
   wrap(marker: string) { wrap(view, marker); },
   heading(level: number) { heading(view, level); },
   focus() { view.focus(); },
+  find(action: string) {
+    document.documentElement.dataset.find = action === 'replace' ? 'replace' : 'find';
+    if (action === 'show' || action === 'replace') {
+      openSearchPanel(view);
+      return;
+    }
+    if (action === 'selection') {
+      const { from, to } = view.state.selection.main;
+      if (to > from) view.dispatch({ effects: setSearchQuery.of(new SearchQuery({ ...getSearchQuery(view.state), search: view.state.sliceDoc(from, to) })) });
+      return;
+    }
+    (action === 'next' ? findNext : findPrevious)(view);
+  },
   text() { return view.state.doc.toString(); },
   face(name: string) {
     document.documentElement.dataset.face = name;
