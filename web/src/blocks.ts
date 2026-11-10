@@ -1039,7 +1039,7 @@ const inline = [
   }),
 ];
 
-const allowed = new Set(['p', 'div', 'span', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'br', 'b', 'i', 'u', 's', 'em', 'strong', 'mark', 'sub', 'sup', 'kbd', 'code', 'pre', 'ul', 'ol', 'li', 'a', 'img', 'table', 'thead', 'tbody', 'tr', 'th', 'td', 'details', 'summary', 'blockquote', 'hr', 'iframe', 'small', 'abbr', 'center', 'font', 'del', 'ins', 'cite', 'q', 'dl', 'dt', 'dd', 'figure', 'figcaption', 'caption', 'section', 'article', 'aside', 'header', 'footer', 'nav', 'video', 'audio', 'source']);
+const allowed = new Set(['p', 'div', 'span', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'br', 'b', 'i', 'u', 's', 'em', 'strong', 'mark', 'sub', 'sup', 'kbd', 'code', 'pre', 'ul', 'ol', 'li', 'a', 'img', 'table', 'thead', 'tbody', 'tr', 'th', 'td', 'details', 'summary', 'blockquote', 'hr', 'small', 'abbr', 'center', 'font', 'del', 'ins', 'cite', 'q', 'dl', 'dt', 'dd', 'figure', 'figcaption', 'caption', 'section', 'article', 'aside', 'header', 'footer', 'nav', 'video', 'audio', 'source']);
 const kept = new Set(['href', 'src', 'alt', 'title', 'width', 'height', 'colspan', 'rowspan', 'open', 'controls']);
 const safeUrl = (v: string) => /^(https?:|quill-file:|mailto:|#)/i.test(v.trim());
 
@@ -1049,7 +1049,7 @@ function clean(source: string) {
     for (const child of Array.from(node.children)) {
       const tag = child.tagName.toLowerCase();
       if (!allowed.has(tag)) {
-        if (['script', 'style', 'object', 'embed', 'form', 'input', 'button', 'textarea', 'select', 'link', 'meta'].includes(tag)) child.remove();
+        if (['script', 'style', 'iframe', 'frame', 'object', 'embed', 'form', 'input', 'button', 'textarea', 'select', 'link', 'meta'].includes(tag)) child.remove();
         else {
           walk(child);
           child.replaceWith(...Array.from(child.childNodes));
@@ -1059,11 +1059,6 @@ function clean(source: string) {
       for (const attr of Array.from(child.attributes)) {
         const name = attr.name.toLowerCase();
         if (!kept.has(name) || ((name === 'href' || name === 'src') && !safeUrl(attr.value))) child.removeAttribute(attr.name);
-      }
-      if (tag === 'iframe') {
-        child.setAttribute('sandbox', 'allow-scripts allow-popups');
-        child.setAttribute('loading', 'lazy');
-        child.setAttribute('referrerpolicy', 'no-referrer');
       }
       walk(child);
     }
@@ -1167,7 +1162,7 @@ const clicks = EditorView.domEventHandlers({
       if (/^(https?:|mailto:)/i.test(link.getAttribute('href') ?? '')) post({ type: 'link', url: link.href });
       return true;
     }
-    if (target.closest('.cm-html iframe, .cm-html summary')) return false;
+    if (target.closest('.cm-html summary')) return false;
     const block = target.closest('.cm-diagram, .cm-math-display, .cm-properties, .cm-embed-block, .cm-comment-block, .cm-html') as HTMLElement | null;
     if (!block) return false;
     if (block.classList.contains('cm-embed-block') && block.querySelector('video, audio') && target.closest('video, audio')) return false;

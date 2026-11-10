@@ -1,5 +1,5 @@
 import { StateEffect, StateField, type Range } from '@codemirror/state';
-import { Decoration, EditorView, ViewPlugin, type ViewUpdate } from '@codemirror/view';
+import { Decoration, EditorView, ViewPlugin, WidgetType, type ViewUpdate } from '@codemirror/view';
 import { local, place, post } from './bridge';
 
 export type HunkSpec = { id: number; from: number; to: number; flagged: boolean };
@@ -60,6 +60,52 @@ const card = StateField.define<CardSpec | null>({
   },
 });
 
+const setRoom = StateEffect.define<number | null>();
+
+const room = StateField.define<number | null>({
+  create: () => null,
+  update(value, tr) {
+    for (const e of tr.effects) {
+      if (e.is(setRoom)) value = e.value;
+      else if (e.is(setCard) && e.value?.id !== tr.startState.field(card)?.id) value = null;
+    }
+    return value;
+  },
+});
+
+class Room extends WidgetType {
+  constructor(readonly height: number) {
+    super();
+  }
+
+  eq(other: Room) {
+    return other.height === this.height;
+  }
+
+  toDOM() {
+    const el = document.createElement('div');
+    el.className = 'cm-gloss-room';
+    el.style.height = `${this.height}px`;
+    return el;
+  }
+
+  get estimatedHeight() {
+    return this.height;
+  }
+}
+
+const below = EditorView.decorations.compute([card, room], (state) => {
+  const spec = state.field(card);
+  const height = state.field(room);
+  if (!spec || height === null) return Decoration.none;
+  const at = state.doc.lineAt(Math.min(Math.max(spec.from, spec.to - 1), state.doc.length)).to;
+  return Decoration.set([Decoration.widget({ widget: new Room(height), block: true, side: 1 }).range(at)]);
+});
+
+const shift = EditorView.editorAttributes.compute([hunks, card], (state) => ({
+  class: state.field(hunks).list.length || state.field(card) ? 'cm-with-review' : '',
+}));
+
 function text(el: HTMLElement, tag: string, cls: string, content: string) {
   const node = document.createElement(tag);
   node.className = cls;
@@ -88,7 +134,7 @@ const gloss = ViewPlugin.fromClass(
 
     update(u: ViewUpdate) {
       if (u.startState.field(card) !== u.state.field(card)) this.sync();
-      else if (this.el && (u.geometryChanged || u.viewportChanged || u.docChanged)) this.measure();
+      else if (this.el && (u.geometryChanged || u.viewportChanged || u.docChanged || u.startState.field(room) !== u.state.field(room))) this.measure();
     }
 
     sync() {
@@ -134,30 +180,31 @@ const gloss = ViewPlugin.fromClass(
       this.view.requestMeasure({
         read: (view) => {
           const start = view.coordsAtPos(spec.from, 1) ?? view.coordsAtPos(spec.from, -1);
-          const end = view.coordsAtPos(Math.max(spec.from, spec.to), -1) ?? start;
-          if (!start || !end) return null;
-          const content = view.contentDOM.getBoundingClientRect();
-          const pad = parseFloat(getComputedStyle(view.contentDOM).paddingRight) || 0;
+          if (!start) return null;
+          const style = getComputedStyle(view.contentDOM);
+          const width = view.scrollDOM.clientWidth;
+          const column = Math.min(width, parseFloat(style.maxWidth) || width);
+          const shifted = view.dom.classList.contains('cm-with-review') || view.dom.classList.contains('cm-with-notes');
           const scroller = view.scrollDOM.getBoundingClientRect();
-          const columnRight = content.right - pad;
-          const room = scroller.right - columnRight - 44;
-          const textLeft = content.left + (parseFloat(getComputedStyle(view.contentDOM).paddingLeft) || 0);
-          return { start, end, room, columnRight, textLeft, scrollerWidth: scroller.width, scroller: scroller.left };
+          const left = scroller.left + Math.max(0, (width - column - (shifted ? 300 : 0)) / 2);
+          const textLeft = left + (parseFloat(style.paddingLeft) || 0);
+          const textRight = left + column - (parseFloat(style.paddingRight) || 0);
+          const slot = view.contentDOM.querySelector('.cm-gloss-room')?.getBoundingClientRect() ?? null;
+          return { top: start.top, room: scroller.right - textRight - 44, textLeft, textRight, slot };
         },
         write: (m, view) => {
           if (!m) return;
           const side = m.room >= 150;
           el.classList.toggle('cm-gloss-boxed', !side);
-          el.style.width = side ? `${Math.min(220, m.room)}px` : '300px';
-          if (side) {
-            const at = local(view.scrollDOM, { left: m.columnRight + 24, top: m.start.top + 3 });
-            place(el, at.left, at.top);
-          } else {
-            const width = 300;
-            const left = Math.min(Math.max(m.textLeft, m.start.left - 20), m.scroller + m.scrollerWidth - width - 12);
-            const at = local(view.scrollDOM, { left, top: m.end.bottom + 8 });
-            place(el, at.left, at.top);
+          el.style.width = `${side ? Math.min(220, m.room) : Math.min(300, m.textRight - m.textLeft)}px`;
+          el.style.visibility = side || m.slot ? '' : 'hidden';
+          const at = side ? { left: m.textRight + 24, top: m.top + 3 } : m.slot && { left: m.textLeft, top: m.slot.top + 8 };
+          if (at) {
+            const spot = local(view.scrollDOM, at);
+            place(el, spot.left, spot.top);
           }
+          const height = side ? null : el.offsetHeight + 16;
+          if (height !== view.state.field(room)) queueMicrotask(() => view.dispatch({ effects: setRoom.of(height) }));
         },
       });
     }
@@ -191,4 +238,4 @@ const hover = EditorView.domEventHandlers({
   },
 });
 
-export const review = [hunks, card, gloss, hover];
+export const review = [hunks, card, room, below, shift, gloss, hover];
