@@ -10,6 +10,7 @@ enum Phase: Equatable {
     case applying(Int)
     case said(String)
     case done(Int)
+    case decided(String)
     case failed(String)
 }
 
@@ -110,6 +111,8 @@ final class Workspace {
     @ObservationIgnored private var holding = true
     @ObservationIgnored private var turn = 0
     @ObservationIgnored private var asked: [Int: Asked] = [:]
+    @ObservationIgnored private var nudged = 0
+    @ObservationIgnored private var decided: [Int: (kept: Int, reverted: Int)] = [:]
     @ObservationIgnored private var saveTask: Task<Void, Never>?
     @ObservationIgnored private var settle: Task<Void, Never>?
     @ObservationIgnored private var stream: FSEventStreamRef?
@@ -734,6 +737,7 @@ final class Workspace {
         if sel.length > 0 { editor.present(editor.paragraph(at: sel.location)) } else { editor.sweep() }
         turnStarted = CFAbsoluteTimeGetCurrent()
         firstChangeAt = nil
+        nudged = editor.nudges
         phase = .thinking(sel.length > 0 ? "Reading the selection" : "Reading the note", words: words)
         let agent = agent
         working = Task {
@@ -895,6 +899,7 @@ final class Workspace {
         }
         let raw = reply.trimmingCharacters(in: .whitespacesAndNewlines)
         let pending = editor?.review.turn(id).count ?? 0
+        if pending > 0, editor?.nudges == nudged { editor?.focusFirst() }
         let said = crisp(readable(raw), sentences: pending > 0 ? 1 : 3)
         if mode == .notes || raw.contains("<notes>") || tagged != nil, let editor,
            let found = QuillCore.notes(from: tagged.map { "<notes>\($0)</notes>" } ?? raw, in: editor.text), !found.isEmpty {
@@ -969,8 +974,9 @@ final class Workspace {
             }
             return
         }
-        editor.keep(hunks ?? editor.review.hunks)
-        if editor.review.isEmpty, case .done = phase { phase = .idle }
+        let list = (hunks ?? editor.review.hunks).filter { editor.review.hunk($0.id) != nil }
+        editor.keep(list)
+        decide(list, kept: true)
     }
 
     func revert(_ hunks: [Hunk]? = nil) {
@@ -982,7 +988,20 @@ final class Workspace {
             }
             return
         }
-        editor.revert(hunks ?? editor.review.hunks)
+        let list = (hunks ?? editor.review.hunks).filter { editor.review.hunk($0.id) != nil }
+        editor.revert(list)
+        decide(list, kept: false)
+    }
+
+    private func decide(_ list: [Hunk], kept: Bool) {
+        guard let editor else { return }
+        for h in list {
+            if kept { decided[h.turn, default: (0, 0)].kept += 1 } else { decided[h.turn, default: (0, 0)].reverted += 1 }
+        }
+        for t in Set(list.map(\.turn)) where editor.review.turn(t).isEmpty && !(busy && t == turn) {
+            guard let c = decided.removeValue(forKey: t) else { continue }
+            phase = .decided([c.kept > 0 ? "\(c.kept) kept" : nil, c.reverted > 0 ? "\(c.reverted) reverted" : nil].compactMap { $0 }.joined(separator: ", "))
+        }
         if editor.review.isEmpty, case .done = phase { phase = .idle }
     }
 

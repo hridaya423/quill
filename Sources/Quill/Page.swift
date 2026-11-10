@@ -19,6 +19,7 @@ final class Page: WKWebView {
     private var steps: [Int: (name: String, before: Review, after: Review)] = [:]
     private var tokens = 0
     private(set) var isPlaying = false
+    private(set) var nudges = 0
     private var crossed: [Hunk] = []
     private(set) var top = 0
     private(set) var shift: CGFloat = 0
@@ -374,6 +375,7 @@ final class Page: WKWebView {
             return (token, dir)
         }
         let kind = body["kind"] as? String ?? "do"
+        if marked.isEmpty, !changes.isEmpty { nudges += 1 }
         if marked.isEmpty {
             for (r, insert) in changes.reversed() { cross(r, length: insert.utf16.count) }
         } else {
@@ -416,7 +418,9 @@ final class Page: WKWebView {
 
     private func caret(_ body: [String: Any], notify: Bool = true) {
         guard let anchor = body["anchor"] as? Int, let head = body["head"] as? Int else { return }
-        selection = NSRange(location: min(anchor, head), length: abs(head - anchor))
+        let range = NSRange(location: min(anchor, head), length: abs(head - anchor))
+        if notify, range != selection { nudges += 1 }
+        selection = range
         if notify { onCaret?() }
     }
 }

@@ -938,7 +938,7 @@ final class EditorController: NSViewController {
         spoken = id
         let line: String? = switch ws.phase {
         case .done(let n): n == 0 ? "Nothing to change" : n == 1 ? "1 change to review. Command Return keeps it." : "\(n) changes to review. Command Shift Return keeps them all."
-        case .said(let s): s
+        case .said(let s), .decided(let s): s
         case .failed(let s): s
         case .thinking: "Working"
         default: nil

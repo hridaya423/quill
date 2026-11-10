@@ -53,6 +53,7 @@ struct Pill: View {
         case .applying(let n): return "applying\(n)"
         case .said(let s): return "said" + s + "\(pending)"
         case .done(let n): return "done\(n)\(pending)"
+        case .decided(let s): return "decided" + s
         case .failed(let s): return "failed" + s
         }
     }
@@ -86,6 +87,9 @@ struct Pill: View {
                 said(text)
             case .done(let n):
                 if pending > 0 { reviewRow } else { done(n).task(id: shown) { await dismiss(after: 2.4) } }
+            case .decided(let summary):
+                Text(summary).font(.voice(17)).foregroundStyle(Color.soft).fixedSize()
+                    .task(id: shown) { await dismiss(after: 2.4) }
             case .failed(let message):
                 failed(message)
             }

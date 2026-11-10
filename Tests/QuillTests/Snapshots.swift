@@ -155,6 +155,8 @@ struct Snapshots {
             await shot("applying")
             ws.phase = .done(3)
             await shot("done")
+            ws.phase = .decided("5 kept, 1 reverted")
+            await shot("decided")
             ws.phase = .said("Tightened the opening to one confident sentence.")
             await shot("said")
             ws.phase = .said(readable("""

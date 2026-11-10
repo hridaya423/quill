@@ -237,6 +237,60 @@ struct LoopTests {
         #expect(!sitePrompt.contains(api.0.desk.path))
     }
 
+    static let six = (1...6).map { "Line \($0) is basically fine." }.joined(separator: "\n\n") + "\n"
+
+    func sixChanges(pause: Duration = .zero) async throws -> (Workspace, Page) {
+        let agent = ScriptedAgent([{ $0.replacingOccurrences(of: "basically fine", with: "fine") }])
+        agent.pause = pause
+        let (ws, text, note) = try await setup(agent)
+        try Self.six.write(to: note, atomically: true, encoding: .utf8)
+        ws.open(note)
+        text.load(Self.six)
+        await until { text.text == Self.six }
+        return (ws, text)
+    }
+
+    @Test(.enabled(if: support != nil)) func sixChangesAreDecidedBySixKeys() async throws {
+        let (ws, text) = try await sixChanges()
+        defer { ws.quit() }
+        ws.ask("cut the hedges")
+        await settle(ws)
+        #expect(ws.review.hunks.count == 6)
+        #expect(ws.focused?.id == ws.review.hunks.min { $0.range.location < $1.range.location }?.id)
+        for _ in 0..<6 {
+            let focused = try #require(ws.focused)
+            ws.keep([focused])
+        }
+        #expect(ws.review.isEmpty)
+        #expect(ws.phase == .decided("6 kept"))
+        #expect(!text.text.contains("basically"))
+    }
+
+    @Test(.enabled(if: support != nil)) func theLastDecisionSaysWhatHappened() async throws {
+        let (ws, _) = try await sixChanges()
+        defer { ws.quit() }
+        ws.ask("cut the hedges")
+        await settle(ws)
+        for i in 0..<6 {
+            let focused = try #require(ws.focused)
+            if i == 2 { ws.revert([focused]) } else { ws.keep([focused]) }
+            #expect(ws.phase != .decided("5 kept, 1 reverted") || i == 5)
+        }
+        #expect(ws.phase == .decided("5 kept, 1 reverted"))
+    }
+
+    @Test(.enabled(if: support != nil)) func typingDuringTheRequestKeepsTheCaret() async throws {
+        let (ws, text) = try await sixChanges(pause: .milliseconds(300))
+        defer { ws.quit() }
+        ws.ask("cut the hedges")
+        let end = text.buffer.length
+        _ = try await text.evaluateJavaScript("quill.view.dispatch({changes: {from: \(end), insert: 'Typed.'}, selection: {anchor: \(end + 6)}, userEvent: 'input.type'})")
+        await settle(ws)
+        #expect(ws.review.hunks.count == 6)
+        #expect(ws.focused == nil)
+        #expect(text.selectedRange().location == text.buffer.length)
+    }
+
     @Test(.enabled(if: support != nil)) func oneUndoTakesBackAWholeTurn() async throws {
         let agent = ScriptedAgent([{ $0.replacingOccurrences(of: "basically ", with: "").replacingOccurrences(of: "maybe ", with: "").replacingOccurrences(of: ", in a way", with: "") }])
         let (ws, text, note) = try await setup(agent)
