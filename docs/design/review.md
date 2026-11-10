@@ -20,6 +20,7 @@ The primitive is Word's Simple Markup and Google Docs' suggesting mode, adapted 
 | Kept | Underline and bar fade out over 200 ms; the words become plain text | ⌘↩ on a focused change, ⇧⌘↩ for all | ⌘Z returns it to pending |
 | Reverted | New words cross-fade to the old words over 200 ms | ⌘⌫ on a focused change, ⇧⌘⌫ for all | ⌘Z brings the change back |
 | Undone | Every change from the request reverts together | ⌘Z after a request | ⇧⌘Z redoes the request |
+| Versions | The gloss names every co-writer who rewrote the passage ("Claude Code · Codex"); the one on the page in ink, the others soft | Two co-writers rewrite the same passage under Also Ask | ← → while focused, or a click on a name, swaps the page text with a short arrival; ⌘Z takes back one swap; typing inside drops the other versions |
 
 The note on disk only ever holds kept text. Leaving a note keeps its pending changes.
 
@@ -28,6 +29,7 @@ The note on disk only ever holds kept text. Leaving a note keeps its pending cha
 | | Focus | Keep | Revert | Undo | Edit by hand |
 |---|---|---|---|---|---|
 | Change | click, hover, ⌘] / ⌘[ | ⌘↩, gloss button | ⌘⌫, gloss button | ⌘Z undoes the last action on it | typing inside marks it rewritten; typing across its edge accepts it as rewritten |
+| Version | ← → while focused, a name in the gloss | keeps the version shown | restores the writer's words | ⌘Z takes back one swap | typing inside keeps the text typed and drops the other versions |
 | Request | the review pill's ‹ › | ⇧⌘↩, pill button | ⇧⌘⌫, pill button | ⌘Z once | n/a |
 
 ## The co-writer's presence
@@ -67,6 +69,7 @@ When Quill learns a rule from the writer's reviews, the idle pill says so once, 
 | Strike | stroke draws 0.16 s, ease-out | instant |
 | Lift | struck words rise 6 pt and fade, 0.32 s, ease-out | instant |
 | Type-in | masks retreat at the caret, 0.16 to 0.8 s by length | instant |
+| Version swap | the arrival cut short: strike 0.09 s, lift 0.14 s, type-in 0.1 to 0.26 s, no scroll | replaced |
 
 The page plays each arrival with decorations (`web/src/stage.ts`). It strikes and lifts the old words, changes the text once, then reveals the new words frame by frame.
 

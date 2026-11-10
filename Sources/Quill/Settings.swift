@@ -449,6 +449,7 @@ struct Shortcut {
     static let revertAll = Shortcut(title: "Revert all", key: "\u{8}", mods: [.command, .shift], group: "Reviewing")
     static let next = Shortcut(title: "Next change", key: "]", group: "Reviewing")
     static let previous = Shortcut(title: "Previous change", key: "[", group: "Reviewing")
+    static let flip = Shortcut(title: "Switch version", key: "← →", mods: [], group: "Reviewing", inMenu: false)
     static let undo = Shortcut(title: "Take back a request", key: "z", group: "Reviewing")
     static let quickOpen = Shortcut(title: "Find a note", key: "p", group: "Notes")
     static let find = Shortcut(title: "Find in note", key: "f", group: "Notes")
@@ -457,7 +458,7 @@ struct Shortcut {
     static let newNote = Shortcut(title: "New note", key: "n", group: "Notes")
     static let settings = Shortcut(title: "Settings", key: ",", group: "Notes")
 
-    static let all = [ask, talk, notesOnly, stop, keep, revert, keepAll, revertAll, next, previous, undo, quickOpen, find, replace, findSelection, newNote, settings]
+    static let all = [ask, talk, notesOnly, stop, keep, revert, keepAll, revertAll, next, previous, flip, undo, quickOpen, find, replace, findSelection, newNote, settings]
 
     static func group(_ name: String) -> [Shortcut] { all.filter { $0.group == name } }
 }

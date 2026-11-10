@@ -83,6 +83,7 @@ Ask a question, or ask "what do you think?", and the co-writer answers without a
 | ⇧⌘⌫ | Revert all changes |
 | ⌘] | Go to the next change |
 | ⌘[ | Go to the previous change |
+| ← → | Show the other co-writer's version of the change |
 | ⌘Z | Take back the whole request |
 | ⌘P | Find a note |
 | ⌘F | Find in the note |
@@ -106,6 +107,8 @@ Write an outline with blank bullets and labels such as `Pros:` and `Cons:`. Say 
 ## Ask more than one model
 
 Click the co-writer badge at the foot of the sidebar and choose **Also Ask**, or turn on more co-writers under **Also ask** in **Settings > Co-writers**. Every co-writer you add answers the same request. Quill stacks the answers in your note, and each change shows the name of its author.
+
+When two co-writers rewrite the same passage, the change keeps both versions. The card in the margin names them, as in "Claude Code · Codex", with the one on the page in dark ink. Press ← or → while the change is focused, or click a name, to swap the words on the page. Keep saves the version you see. Revert puts back your own words. When both co-writers write the same thing, the change is credited to both.
 
 ## Co-writers
 
