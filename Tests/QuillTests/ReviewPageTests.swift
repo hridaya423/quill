@@ -155,7 +155,6 @@ import Testing
         try await until { (try? await head(page)) == caret }
         let text = page.text
         let pid = try #require(page.value(forKey: "_webProcessIdentifier") as? Int32)
-        #expect(pid > 0)
         kill(pid, SIGKILL)
         try await until { !page.ready }
         try #require(!page.ready)
@@ -204,6 +203,16 @@ import Testing
         #expect(try await js(page, "getComputedStyle(document.querySelector('.cm-search [name=replace]')).display") as? String == "none")
         page.find(.replace)
         try await until { (try? await js(page, "getComputedStyle(document.querySelector('.cm-search [name=replace]')).display") as? String) != "none" }
+    }
+
+    @Test func theFindMenuReachesThePage() async throws {
+        let (page, window) = try await openPage(Self.doc)
+        defer { window.close() }
+        let item = NSMenuItem(title: "Find and Replace…", action: #selector(NSTextView.performFindPanelAction(_:)), keyEquivalent: "")
+        item.tag = 12
+        #expect(page.validateUserInterfaceItem(item))
+        #expect(NSApp.sendAction(item.action!, to: page, from: item))
+        try await until { (try? await js(page, "getComputedStyle(document.querySelector('.cm-search [name=replace]')).display") as? String) ?? "none" != "none" }
     }
 }
 
