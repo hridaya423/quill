@@ -186,6 +186,40 @@ import Testing
         #expect(result == "{\"eval\":\"blocked\",\"inline\":false,\"frame\":false}")
     }
 
+    static let blocks = """
+    # Blocks
+
+    ```mermaid
+    flowchart LR
+      A[Draft] --> B[Review]
+    ```
+
+    $$
+    e^{i\\pi} + 1 = 0
+    $$
+
+    ![dot](dot.png)
+
+    After.
+    """
+
+    @Test func diagramsMathAndImagesDrawUnderThePolicy() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "quill-policy-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEUlEQVR4nGOwzJiJFTEMLQkAlIpOgXjukpEAAAAASUVORK5CYII=")!.write(to: root.appending(path: "dot.png"))
+        let note = root.appending(path: "blocks.md")
+        Files.roots.insert(root.standardizedFileURL.path)
+        let (page, window) = try await openPage("")
+        defer { window.close() }
+        page.onEmbed = { [weak page] target in page?.embeds([target: Embeds.payload(target, from: note, root: root, notes: [])]) }
+        page.load(Self.blocks)
+        let drawn = "JSON.stringify([!!document.querySelector('.cm-diagram svg'), !!document.querySelector('.cm-math-display .katex'), [...document.querySelectorAll('img')].some((i) => i.src.startsWith('quill-file:') && i.complete && i.naturalWidth > 0)])"
+        try await until(8) { (try? await js(page, drawn) as? String) == "[true,true,true]" }
+        #expect(try await js(page, drawn) as? String == "[true,true,true]")
+        await Snapshots.render(page, "blocks-policy", dark: false)
+    }
+
     @Test func findRunsFromSwift() async throws {
         let (page, window) = try await openPage(Self.doc)
         defer { window.close() }
