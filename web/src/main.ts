@@ -31,7 +31,7 @@ import { dispatchPinned } from './pin';
 import { blocks, forgetEmbeds, startAfterProperties, nested, nestedBlocks, preload, reborn, refresh, reviewRanges, setEmbeds, track, type Payload } from './blocks';
 import { ornaments } from './ornaments';
 import { review, setHunks, setCard, pending, type HunkSpec, type CardSpec } from './review';
-import { notes, setNotes, type NoteSpec } from './notes';
+import { notes, setNotes, setTint, type NoteSpec } from './notes';
 import { stage, presenceTracker, present, sweep, play, land } from './stage';
 import { post, step, type Edit, type Step } from './bridge';
 import { heading, wrap } from './format';
@@ -279,6 +279,9 @@ const quill = {
     present(view, from === null ? null : { from: mapPos(from, base), to: mapPos(to, base) });
   },
   sweep() { sweep(view); },
+  tint(from: number | null, to: number, base: number) {
+    view.dispatch({ effects: setTint.of(from === null ? null : { from: mapPos(from, base), to: mapPos(to, base, -1) }) });
+  },
   play(edits: Edit[], base: number, token: number | null, turn: number | null) {
     play(view, mapped(edits, base), token, (set, t) => {
       group = turn ?? undefined;

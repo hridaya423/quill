@@ -165,16 +165,6 @@ struct GeneralPane: View {
                 .padding(.vertical, 6)
             }
         }
-        Block(title: "When you ask") {
-            HStack(spacing: 12) {
-                Choice(on: ws.mode == .guided, title: "Edits", detail: "Changes land in the text. You keep or revert each one.") {
-                    GuidedSample()
-                } pick: { ws.mode = .guided }
-                Choice(on: ws.mode == .notes, title: "Notes", detail: "Notes beside the text. You apply the ones you like.") {
-                    NotesSample()
-                } pick: { ws.mode = .notes }
-            }
-        }
         Block(title: "Editor typeface") {
             Picker("", selection: $chrome.face) {
                 ForEach(Face.allCases) { f in Text(f.title).tag(f) }
@@ -182,69 +172,6 @@ struct GeneralPane: View {
             .pickerStyle(.segmented)
             .labelsHidden()
             .fixedSize()
-        }
-    }
-}
-
-struct Choice<Sample: View>: View {
-    var on: Bool
-    var title: String
-    var detail: String
-    @ViewBuilder var sample: Sample
-    var pick: () -> Void
-    @State private var hovering = false
-
-    var body: some View {
-        Button(action: pick) {
-            VStack(alignment: .leading, spacing: 0) {
-                sample
-                    .frame(maxWidth: .infinity, minHeight: 84, alignment: .leading)
-                    .padding(.horizontal, 16)
-                    .background(Color(nsColor: Theme.paper))
-                Rectangle().fill(Color.rule).frame(height: 1)
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack {
-                        Text(title).font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.ink)
-                        Spacer()
-                        Image(systemName: on ? "checkmark.circle.fill" : "circle")
-                            .font(.system(size: 14))
-                            .foregroundStyle(on ? Color.accentInk : Color.faint)
-                    }
-                    Text(detail).font(.system(size: 11.5)).foregroundStyle(Color.soft).fixedSize(horizontal: false, vertical: true)
-                }
-                .padding(12)
-            }
-            .background(Color.sheet)
-            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(on ? Color.accentInk : Color.rule.opacity(hovering ? 2 : 1), lineWidth: on ? 1.5 : 1))
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(Press())
-        .onHover { hovering = $0 }
-        .accessibilityAddTraits(on ? [.isSelected] : [])
-    }
-}
-
-struct GuidedSample: View {
-    var body: some View {
-        HStack(alignment: .top, spacing: 10) {
-            Capsule().fill(Color.accentInk.opacity(0.6)).frame(width: 2, height: 18).padding(.top, 3)
-            (Text("We ") + Text("build").underline(true, color: Color.accentInk.opacity(0.6)) + Text(" a tool that helps people write."))
-                .font(.voice(15)).foregroundStyle(Color.ink).lineSpacing(2)
-        }
-    }
-}
-
-struct NotesSample: View {
-    var body: some View {
-        HStack(alignment: .top, spacing: 10) {
-            (Text("We are ") + Text("basically").underline(true, color: Color.accentInk.opacity(0.5)) + Text(" building a tool."))
-                .font(.voice(15)).foregroundStyle(Color.ink).lineSpacing(2)
-            HStack(alignment: .top, spacing: 6) {
-                Rectangle().fill(Color.accentInk).frame(width: 1.5, height: 32)
-                Text("Cut the hedge.").font(.voice(13).italic()).foregroundStyle(Color.soft).fixedSize()
-            }
         }
     }
 }
@@ -428,6 +355,17 @@ struct VoicePane: View {
         let sources = ws.voiceSources
         Block(title: "Learn from", note: "Quill reads these folders to learn how you write. It never changes them.") {
             Card {
+                Row {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Learn my voice").font(.system(size: 13, weight: .medium)).foregroundStyle(Color.ink)
+                        Text(ws.learn ? "From these folders and the changes you keep or revert" : "Off. Quill keeps what it learned and learns nothing new")
+                            .font(.system(size: 11.5)).foregroundStyle(Color.soft)
+                    }
+                } trailing: {
+                    Toggle("Learn my voice", isOn: $ws.learn).toggleStyle(.switch).controlSize(.small).labelsHidden()
+                }
+                .padding(.vertical, 4)
+                Hairline()
                 ForEach(Array(sources.enumerated()), id: \.element) { i, folder in
                     if i > 0 { Hairline() }
                     Row {
@@ -466,7 +404,7 @@ struct VoicePane: View {
                     }
                 } trailing: {
                     HStack(spacing: 8) {
-                        Button(measuring ? "Measuring…" : "Measure Again", action: measure).disabled(measuring)
+                        Button(measuring ? "Measuring…" : "Measure Again", action: measure).disabled(measuring || !ws.learn)
                         Button("Open") { ws.refreshLater(); ws.open(ws.keeper.url) }
                     }
                 }
@@ -494,6 +432,7 @@ struct Shortcut {
     var key: String
     var mods: NSEvent.ModifierFlags = .command
     var group: String
+    var inMenu = true
 
     var keys: String {
         [(NSEvent.ModifierFlags.control, "⌃"), (.option, "⌥"), (.shift, "⇧"), (.command, "⌘")].filter { mods.contains($0.0) }.map(\.1).joined()
@@ -503,8 +442,7 @@ struct Shortcut {
     static let ask = Shortcut(title: "Ask", key: "k", group: "Asking")
     static let talk = Shortcut(title: "Talk without holding", key: "k", mods: [.command, .shift], group: "Asking")
     static let stop = Shortcut(title: "Stop", key: ".", group: "Asking")
-    static let edits = Shortcut(title: "Answer with edits", key: "1", mods: [.command, .control], group: "Asking")
-    static let notes = Shortcut(title: "Answer with notes", key: "2", mods: [.command, .control], group: "Asking")
+    static let notesOnly = Shortcut(title: "Ask for notes only", key: "\r", mods: .option, group: "Asking", inMenu: false)
     static let keep = Shortcut(title: "Keep change", key: "\r", group: "Reviewing")
     static let revert = Shortcut(title: "Revert change", key: "\u{8}", group: "Reviewing")
     static let keepAll = Shortcut(title: "Keep all", key: "\r", mods: [.command, .shift], group: "Reviewing")
@@ -519,7 +457,7 @@ struct Shortcut {
     static let newNote = Shortcut(title: "New note", key: "n", group: "Notes")
     static let settings = Shortcut(title: "Settings", key: ",", group: "Notes")
 
-    static let all = [ask, talk, stop, edits, notes, keep, revert, keepAll, revertAll, next, previous, undo, quickOpen, find, replace, findSelection, newNote, settings]
+    static let all = [ask, talk, notesOnly, stop, keep, revert, keepAll, revertAll, next, previous, undo, quickOpen, find, replace, findSelection, newNote, settings]
 
     static func group(_ name: String) -> [Shortcut] { all.filter { $0.group == name } }
 }

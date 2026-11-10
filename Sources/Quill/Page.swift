@@ -126,6 +126,10 @@ final class Page: WKWebView {
         call("quill.sweep()")
     }
 
+    func tint(_ range: NSRange?) {
+        once("tint", range.map { "quill.tint(\($0.location), \(NSMaxRange($0)), \(version))" } ?? "quill.tint(null, 0, 0)")
+    }
+
     func titles(_ list: [String]) {
         settings["titles"] = "quill.titles(\(json(list)))"
         call(settings["titles"]!)
@@ -141,7 +145,7 @@ final class Page: WKWebView {
     func notes(_ list: [MarginNote], active: Int?, busy: Bool) {
         margin = (list, active, busy)
         let specs = list.filter { NSMaxRange($0.range) <= buffer.length }.map { note -> [String: Any] in
-            ["id": note.id, "from": note.range.location, "to": NSMaxRange(note.range), "lens": note.lens ?? NSNull(), "note": note.note]
+            ["id": note.id, "from": note.range.location, "to": NSMaxRange(note.range), "lens": note.lens ?? NSNull(), "note": note.note, "reply": note.reply]
         }
         let script = specs.isEmpty ? "quill.notes([], \(active.map(String.init) ?? "null"), \(busy), 0)" : "quill.notes(\(json(specs)), \(active.map(String.init) ?? "null"), \(busy), \(version))"
         once("notes", script)

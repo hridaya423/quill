@@ -33,19 +33,30 @@ struct Line: Identifiable, Equatable {
     var words: String
     var reply: String
     var failed = false
+    var quote: String?
 }
 
 struct Reads: Equatable {
-    var place: String
+    enum Place: Equatable {
+        case selection(NSRange), paragraph(NSRange), note
+    }
+
+    var place: Place
     var links: [URL]
     var hosts: [String] { links.compactMap(Links.site) }
+
+    var range: NSRange? {
+        switch place {
+        case .selection(let r), .paragraph(let r): r
+        case .note: nil
+        }
+    }
 }
 
 struct Asked {
     var id = UUID().uuidString
     var note: String
     var request: String
-    var mode: Mode
     var agent: String
     var held: [String] = []
     var retried = false
@@ -90,8 +101,8 @@ final class Workspace {
     var model: ModelChoice?
     var models: [ModelChoice] = []
     @ObservationIgnored var showSettings: (Pane?) -> Void = { _ in }
-    var mode: Mode {
-        didSet { Prefs.mode = mode }
+    var learn = Prefs.learn {
+        didSet { Prefs.learn = learn }
     }
     var crew: [String] = Prefs.crew {
         didSet { Prefs.crew = crew }
@@ -129,7 +140,9 @@ final class Workspace {
     @ObservationIgnored private var absent: [String] = []
     @ObservationIgnored private var working: Task<Void, Never>?
     @ObservationIgnored private var runs: [Task<(AgentSpec, String)?, Never>] = []
-    @ObservationIgnored private var last: (words: String, mode: Mode)?
+    @ObservationIgnored private var last: (words: String, notesOnly: Bool)?
+    @ObservationIgnored private var forced = false
+    @ObservationIgnored private var anchor: String?
     @ObservationIgnored lazy var keeper = makeKeeper()
     @ObservationIgnored let listener = Listener()
     @ObservationIgnored var turnStarted: CFAbsoluteTime = 0
@@ -140,7 +153,6 @@ final class Workspace {
         self.home = home
         self.voiceHome = voiceHome
         desk = Workspace.desks.appending(path: Workspace.key(vault))
-        mode = Prefs.mode
         let id = Prefs.agent
         agentID = id
         agent = AgentSpec.named(id).make()
@@ -275,7 +287,7 @@ final class Workspace {
         checkAgents()
         keeper = makeKeeper()
         learned = []
-        if home, Prefs.learn, !FileManager.default.fileExists(atPath: keeper.url.path) || Date.now.timeIntervalSince1970 - Prefs.measuredAt > 86_400 {
+        if home, learn, !FileManager.default.fileExists(atPath: keeper.url.path) || Date.now.timeIntervalSince1970 - Prefs.measuredAt > 86_400 {
             Task { await measure() }
         }
         let last = (home ? Prefs.last : Prefs.last(in: vault.path)).map { URL(fileURLWithPath: $0) }
@@ -594,7 +606,7 @@ final class Workspace {
     }
 
     func reconcileDesk() {
-        guard busy, let file = deskFile, let editor else { return }
+        guard busy, !forced, let file = deskFile, let editor else { return }
         guard let disk = try? String(contentsOf: file, encoding: .utf8), disk != deskBase else { return }
         if whenIdle({ [weak self] in self?.reconcileDesk() }) { return }
         let (old, new) = changedParagraphs(base: deskBase, proposed: disk)
@@ -637,12 +649,50 @@ final class Workspace {
     }
 
     func reads(for draft: String) -> Reads {
-        guard let editor else { return Reads(place: "the note", links: []) }
+        guard let editor else { return Reads(place: .note, links: []) }
         let doc = editor.buffer
         let sel = editor.selectedRange()
         let around = sel.length > 0 ? sel : paragraph(around: NSRange(location: min(sel.location, doc.length), length: 0), in: doc)
         let passage = around.length > 0 ? doc.substring(with: around) : ""
-        return Reads(place: sel.length > 0 ? "the selection" : "the note", links: Links.found(in: [draft, passage]))
+        let bare = passage.trimmingCharacters(in: .whitespacesAndNewlines)
+        let place: Reads.Place = sel.length > 0 ? .selection(sel) : bare.isEmpty || bare.hasPrefix("#") ? .note : .paragraph(around)
+        return Reads(place: place, links: Links.found(in: [draft, passage]))
+    }
+
+    var action: String? {
+        if let remedy { return remedy.label }
+        switch recovery {
+        case .none: return nil
+        case .retry: return "Try again"
+        case .another: return fallback.map { "Ask \($0.name)" }
+        case .signIn: return "Sign in"
+        case .settings: return "Open Settings"
+        }
+    }
+
+    func act() {
+        guard let remedy else { return recover() }
+        remedy.action()
+        phase = .idle
+    }
+
+    var lastReply: Line? {
+        current.flatMap { transcript[$0]?.last { !$0.failed } }
+    }
+
+    func reopen() {
+        guard let line = lastReply else { return }
+        answer(line.reply, at: line.quote)
+    }
+
+    private func answer(_ text: String, at quote: String?) {
+        guard !fitsPill(text), let quote, let editor, case let found = editor.buffer.range(of: quote), found.location != NSNotFound else {
+            phase = .said(text)
+            return
+        }
+        margin.removeAll(where: \.reply)
+        margin.append(MarginNote(id: -1, range: found, quote: quote, note: text, reply: true))
+        phase = .said("Answered in the margin.")
     }
 
     func exclude(_ link: URL) {
@@ -654,15 +704,18 @@ final class Workspace {
     }
 
     func recover() {
-        guard let last else { return }
         switch recovery {
         case .none: return
-        case .retry: ask(last.words, mode: last.mode)
+        case .retry:
+            guard let last else { return }
+            ask(last.words, notesOnly: last.notesOnly)
         case .another:
-            guard let fallback else { return }
+            guard let last, let fallback else { return }
             agentID = fallback.id
-            ask(last.words, mode: last.mode)
-        case .signIn, .settings: showSettings(.cowriters)
+            ask(last.words, notesOnly: last.notesOnly)
+        case .signIn, .settings:
+            phase = .idle
+            showSettings(.cowriters)
         }
     }
 
@@ -670,22 +723,23 @@ final class Workspace {
         if !busy, case .applying = phase { phase = .done(review.hunks.count) }
     }
 
-    func ask(_ words: String, mode override: Mode? = nil) {
+    func ask(_ words: String, notesOnly forcing: Bool = false) {
         let words = words.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !words.isEmpty, let url = current, let editor, !busy else {
             if words.isEmpty { phase = .idle }
             return
         }
-        last = (words, override ?? mode)
+        let only = forcing || QuillCore.notesOnly(words)
+        last = (words, only)
         if available(spec) == false {
             let spec = spec
             Task { [weak self] in
                 guard let self else { return }
                 for binary in spec.binaries { installed[binary] = await Shell.find(binary) != nil }
                 if available(spec) == false {
-                    fail("\(spec.name) needs \(spec.need). Install it, or choose another co-writer.", remedy: ("Choose…", { [weak self] in self?.showSettings(.cowriters) }), recovery: .signIn)
+                    fail("\(spec.name) needs \(spec.need). Install it, or choose another co-writer.", recovery: .settings)
                 } else {
-                    ask(words, mode: override)
+                    ask(words, notesOnly: only)
                 }
             }
             return
@@ -693,12 +747,11 @@ final class Workspace {
         if editor.isPlaying {
             Task { [weak self] in
                 await editor.settled()
-                self?.ask(words, mode: override)
+                self?.ask(words, notesOnly: only)
             }
             return
         }
         flushSave()
-        let mode = override ?? self.mode
         let text = editor.text
         let title = url.deletingPathExtension().lastPathComponent
         let fm = FileManager.default
@@ -715,16 +768,22 @@ final class Workspace {
         deskFile = file
         deskBase = text
         let sel = editor.selectedRange()
-        let selection = sel.length > 0 ? (text as NSString).substring(with: sel) : nil
-        let crewing = mode == .guided ? company : []
-        let links = reads(for: words).links.filter { !excluded.contains($0) }
+        let doc = text as NSString
+        let selection = sel.length > 0 ? doc.substring(with: sel) : nil
+        let crewing = only ? [] : company
+        let scope = reads(for: words)
+        let links = scope.links.filter { !excluded.contains($0) }
         excluded = []
-        var request = Request(words: words, title: title, path: file.path, text: text, selection: selection, mode: mode,
+        let passage = scope.range ?? NSRange(location: 0, length: doc.length)
+        let paragraph: String? = if case .paragraph(let r) = scope.place { doc.substring(with: r).trimmingCharacters(in: .whitespacesAndNewlines) } else { nil }
+        anchor = doc.substring(with: passage).split(separator: "\n").lazy.map { $0.trimmingCharacters(in: .whitespaces) }.first { !$0.isEmpty }.map { String($0.prefix(80)) }
+        forced = only
+        var request = Request(words: words, title: title, path: file.path, text: text, selection: selection, paragraph: paragraph, notesOnly: only,
                               peers: crewing.map(\.name), folder: url.deletingLastPathComponent().path, root: vault.path)
         signed = crewing.isEmpty ? nil : spec.name
         absent = []
         busy = true
-        asked[id] = Asked(note: url.lastPathComponent, request: words, mode: mode, agent: agentID)
+        asked[id] = Asked(note: url.lastPathComponent, request: words, agent: agentID)
         held = []
         holding = true
         proposed = false
@@ -732,13 +791,13 @@ final class Workspace {
         let voice = keeper.notes
         reply = ""
         live = ""
-        sources = []
+        sources = links
         margin = []
-        if sel.length > 0 { editor.present(editor.paragraph(at: sel.location)) } else { editor.sweep() }
+        if let r = scope.range { editor.present(editor.paragraph(at: r.location)) } else { editor.sweep() }
         turnStarted = CFAbsoluteTimeGetCurrent()
         firstChangeAt = nil
         nudged = editor.nudges
-        phase = .thinking(sel.length > 0 ? "Reading the selection" : "Reading the note", words: words)
+        phase = .thinking(sel.length > 0 ? "Reading the selection" : paragraph != nil ? "Reading the paragraph" : "Reading the note", words: words)
         let agent = agent
         working = Task {
             var failure: Error?
@@ -808,7 +867,7 @@ final class Workspace {
                 failure = error
             }
             guard turn == id else { return }
-            await settleTurn(id: id, url: url, failure: failure, words: words, mode: mode)
+            await settleTurn(id: id, url: url, failure: failure, words: words)
         }
     }
 
@@ -875,7 +934,7 @@ final class Workspace {
         }
     }
 
-    private func settleTurn(id: Int, url: URL, failure: Error?, words: String, mode: Mode) async {
+    private func settleTurn(id: Int, url: URL, failure: Error?, words: String) async {
         reconcileDesk()
         while editor?.isPlaying == true || settle != nil {
             try? await Task.sleep(for: .milliseconds(50))
@@ -901,7 +960,7 @@ final class Workspace {
         let pending = editor?.review.turn(id).count ?? 0
         if pending > 0, editor?.nudges == nudged { editor?.focusFirst() }
         let said = crisp(readable(raw), sentences: pending > 0 ? 1 : 3)
-        if mode == .notes || raw.contains("<notes>") || tagged != nil, let editor,
+        if forced || raw.contains("<notes>") || tagged != nil, let editor,
            let found = QuillCore.notes(from: tagged.map { "<notes>\($0)</notes>" } ?? raw, in: editor.text), !found.isEmpty {
             margin = found
             let summary = found.count == 1 ? "One note in the margin." : "\(found.count) notes in the margin."
@@ -911,14 +970,14 @@ final class Workspace {
         }
         if asked[id]?.retried == true, !proposed {
             let summary = said.isEmpty ? "I couldn't make that edit without breaking your rules. Try asking another way." : said
-            transcript[url, default: []].append(Line(words: words, reply: summary))
-            phase = .said(summary)
+            transcript[url, default: []].append(Line(words: words, reply: summary, quote: anchor))
+            answer(summary, at: anchor)
             return
         }
         let summary = said.isEmpty ? (pending == 0 ? "Nothing to change." : pending == 1 ? "1 change." : "\(pending) changes.") : said
         let full = ([absent.isEmpty ? said : summary] + absent).filter { !$0.isEmpty }.joined(separator: " ")
-        transcript[url, default: []].append(Line(words: words, reply: absent.isEmpty ? summary : full))
-        phase = full.isEmpty ? .done(pending) : .said(full)
+        transcript[url, default: []].append(Line(words: words, reply: absent.isEmpty ? summary : full, quote: anchor))
+        if full.isEmpty { phase = .done(pending) } else { answer(full, at: anchor) }
     }
 
     private func focus(_ passage: String) {
@@ -960,9 +1019,9 @@ final class Workspace {
         guard let a = asked[id], force || editor?.review.turn(id).isEmpty ?? true else { return }
         asked[id] = nil
         guard !a.exchanges.isEmpty || !a.held.isEmpty || a.retried else { return }
-        Ledger.append(TurnRecord(id: a.id, at: .now, note: a.note, request: a.request, mode: a.mode.rawValue,
+        Ledger.append(TurnRecord(id: a.id, at: .now, note: a.note, request: a.request,
                                  agent: a.agent, held: a.held, retried: a.retried, exchanges: a.exchanges), to: Ledger.turns)
-        if !a.exchanges.isEmpty, Prefs.learn { keeper.distillIfDue() }
+        if !a.exchanges.isEmpty, learn { keeper.distillIfDue() }
     }
 
     func keep(_ hunks: [Hunk]? = nil) {

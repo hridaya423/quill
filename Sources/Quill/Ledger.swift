@@ -6,7 +6,6 @@ struct TurnRecord: Codable {
     var at: Date
     var note: String
     var request: String
-    var mode: String
     var agent: String
     var held: [String]
     var retried: Bool
@@ -127,6 +126,7 @@ final class VoiceKeeper {
             let corpus = Self.corpus(folders)
             return (fingerprint(corpus), habitualTells(corpus))
         }.value
+        guard Prefs.learn else { return found }
         Prefs.ownTells = habits
         let notes = folders.count == 1 ? "1 folder" : "\(folders.count) folders"
         let existing = try? String(contentsOf: url, encoding: .utf8)

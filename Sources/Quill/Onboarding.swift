@@ -803,7 +803,6 @@ struct Onboarding: View {
     @State private var glass = Glass()
     @State private var cut = false
     @State private var struck = false
-    @Namespace private var modes
 
     private let sample = "We are basically trying to kind of build a tool that maybe helps people write better, in a way."
     private var steps: [Firstrunner.Step] { run.learn ? [.folder, .voice, .talk, .cowriter] : [.folder, .talk, .cowriter] }
@@ -933,7 +932,7 @@ struct Onboarding: View {
     private func advance() {
         switch run.step {
         case .overture, .folder:
-            Prefs.learn = run.learn
+            ws.learn = run.learn
             ws.switchVault(run.chosen)
             if run.learn { readNotes() }
             go(run.learn ? .voice : .talk)
@@ -1087,27 +1086,6 @@ struct Onboarding: View {
                     .menuIndicator(.hidden)
                     .fixedSize()
                 }
-                HStack(spacing: 0) {
-                    ForEach([(Mode.guided, "Edits"), (Mode.notes, "Notes")], id: \.1) { mode, label in
-                        Button { withAnimation(still ? nil : .spring(response: 0.35, dampingFraction: 0.8)) { ws.mode = mode } } label: {
-                            Text(label)
-                                .font(Brand.display(13, .semibold))
-                                .foregroundStyle(ws.mode == mode ? Brand.night : Brand.soft)
-                                .padding(.horizontal, 14)
-                                .frame(height: 32)
-                                .background {
-                                    if ws.mode == mode { Capsule().fill(Brand.sky).matchedGeometryEffect(id: "mode", in: modes) }
-                                }
-                                .contentShape(Capsule())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityAddTraits(ws.mode == mode ? .isSelected : [])
-                    }
-                }
-                .padding(4)
-                .background(Capsule().fill(Brand.cloud.opacity(0.06)))
-                .overlay(Capsule().strokeBorder(Brand.cloud.opacity(0.1), lineWidth: 1))
-                .fixedSize()
             }
             .padding(.top, 16)
         }

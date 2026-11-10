@@ -65,11 +65,6 @@ enum Prefs {
         set { store.set(newValue, forKey: "crew") }
     }
 
-    static var mode: Mode {
-        get { Mode(rawValue: store.string(forKey: "mode") ?? "") ?? .guided }
-        set { store.set(newValue.rawValue, forKey: "mode") }
-    }
-
     static var agent: String {
         get { store.string(forKey: "agent") ?? "claude" }
         set { store.set(newValue, forKey: "agent") }

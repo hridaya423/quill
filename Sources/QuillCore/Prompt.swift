@@ -1,18 +1,14 @@
 import Foundation
 import NaturalLanguage
 
-public enum Mode: String, CaseIterable, Sendable {
-    case guided
-    case notes
-}
-
 public struct Request: Sendable {
     public var words: String
     public var title: String
     public var path: String
     public var text: String
     public var selection: String?
-    public var mode: Mode
+    public var paragraph: String?
+    public var notesOnly: Bool
     public var sources: [Source]
     public var peers: [String]
     public var folder: String?
@@ -28,7 +24,7 @@ public struct Request: Sendable {
         }
     }
 
-    public init(words: String, title: String, path: String, text: String, selection: String?, mode: Mode, sources: [Source] = [], peers: [String] = [], folder: String? = nil, root: String? = nil) {
+    public init(words: String, title: String, path: String, text: String, selection: String?, paragraph: String? = nil, notesOnly: Bool = false, sources: [Source] = [], peers: [String] = [], folder: String? = nil, root: String? = nil) {
         self.folder = folder
         self.root = root
         self.words = words
@@ -36,7 +32,8 @@ public struct Request: Sendable {
         self.path = path
         self.text = text
         self.selection = selection
-        self.mode = mode
+        self.paragraph = paragraph
+        self.notesOnly = notesOnly
         self.sources = sources
         self.peers = peers
     }
@@ -60,6 +57,8 @@ public func prompt(_ r: Request, canEditFiles: Bool, voice: String? = nil, brief
     ]
     if let s = r.selection, !s.isEmpty {
         lines += ["They have this passage selected, so \"this\" means it:", "<selection>", s, "</selection>", ""]
+    } else if let p = r.paragraph, !p.isEmpty {
+        lines += ["Their caret is in this paragraph. When they say \"this\" or \"here\" without naming a place, they mean it:", "<paragraph>", p, "</paragraph>", ""]
     }
     lines += ["The note right now:", "<document>", r.text, "</document>", ""]
     let read = r.sources.filter { !$0.text.isEmpty }, unread = r.sources.filter { $0.text.isEmpty }
@@ -104,25 +103,26 @@ public func prompt(_ r: Request, canEditFiles: Bool, voice: String? = nil, brief
             "",
         ]
     }
-    switch r.mode {
-    case .guided:
+    let leave = [
+        canEditFiles
+            ? "To leave notes, reply with only a JSON array of margin notes inside <notes></notes> tags and nothing else, like:"
+            : "To leave notes, call leave_notes once with your margin notes and write nothing else. Each note looks like:",
+        canEditFiles
+            ? #"<notes>[{"quote": "exact words from the document", "lens": "Cut", "note": "one direct sentence, at most 14 words"}]</notes>"#
+            : #"{"quote": "exact words from the document", "lens": "Cut", "note": "one direct sentence, at most 14 words"}"#,
+        "Each quote must be copied exactly from the document, 3 to 12 words long. The lens is one of: \(lenses.joined(separator: ", ")). Give at most 5 notes, most important first. Each note is one plain sentence of at most 14 words that tells the writer what to do, like \"Cut the second 'listens'; it lands better once.\" No hedging, no praise, no restating the quote, no em dashes.",
+    ]
+    if r.notesOnly {
+        lines += ["They asked for notes only. Don't edit the note. Leave margin notes on it."] + leave
+    } else {
         lines += [
             "If they want the text changed, \(how). Make the smallest edits that do what they asked. Keep their voice. Leave every other word exactly as it is. The writer reviews each change and keeps or reverts it.",
             "If they ask for new writing, like a draft, write it into the note in their voice, built only from what they gave you and what you read.",
             "If the note is an outline with empty slots, like blank bullets, \"...\", or labels such as \"Pros:\" with nothing after them, fill those slots in place. Keep the writer's own entries word for word, and match the outline's shape: the same bullets, labels, and nesting. If they ask for more, add new entries in that shape after theirs.",
-            "If they asked a question or want your opinion, don't edit. Answer instead.",
-            "Finish with a plain-text reply for them. After an edit: one short sentence, at most 12 words, naming what you changed; don't quote the new text or mention what you left alone. For an opinion: up to three sentences, specific and honest, the way a good editor talks. No Markdown, no lists, no preamble, no em dashes.",
-        ]
-    case .notes:
-        lines += [
-            "Don't edit the note unless they explicitly ask you to change the text; if they do, \(how) with the smallest edits that do it.",
-            canEditFiles
-                ? "Otherwise reply with only a JSON array of margin notes inside <notes></notes> tags and nothing else, like:"
-                : "Otherwise call leave_notes once with your margin notes and write nothing else. Each note looks like:",
-            canEditFiles
-                ? #"<notes>[{"quote": "exact words from the document", "lens": "Cut", "note": "one direct sentence, at most 14 words"}]</notes>"#
-                : #"{"quote": "exact words from the document", "lens": "Cut", "note": "one direct sentence, at most 14 words"}"#,
-            "Each quote must be copied exactly from the document, 3 to 12 words long. The lens is one of: \(lenses.joined(separator: ", ")). Give at most 5 notes, most important first. Each note is one plain sentence of at most 14 words that tells the writer what to do, like \"Cut the second 'listens'; it lands better once.\" No hedging, no praise, no restating the quote, no em dashes.",
+            "If they ask what you think of the text, or for a review, feedback, or notes, don't edit. Leave margin notes on the passages that matter.",
+        ] + leave + [
+            "If they asked any other question, don't edit. Answer instead.",
+            "Finish with a plain-text reply for them. After an edit: one short sentence, at most 12 words, naming what you changed; don't quote the new text or mention what you left alone. For an answer: up to three sentences, specific and honest, the way a good editor talks. No Markdown, no lists, no preamble, no em dashes.",
         ]
     }
     return lines.joined(separator: "\n")
@@ -134,6 +134,24 @@ public struct MarginNote: Equatable, Sendable, Identifiable {
     public var quote: String
     public var note: String
     public var lens: String?
+    public var reply = false
+
+    public init(id: Int, range: NSRange, quote: String, note: String, lens: String? = nil, reply: Bool = false) {
+        self.id = id
+        self.range = range
+        self.quote = quote
+        self.note = note
+        self.lens = lens
+        self.reply = reply
+    }
+}
+
+public func notesOnly(_ words: String) -> Bool {
+    words.range(of: #"\b(just notes|notes only)\b"#, options: [.regularExpression, .caseInsensitive]) != nil
+}
+
+public func fitsPill(_ reply: String) -> Bool {
+    reply.count <= 90 && !reply.contains("\n")
 }
 
 public func readable(_ reply: String) -> String {

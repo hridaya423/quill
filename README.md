@@ -73,9 +73,8 @@ Select text first, and "this" means the selection. Ask a question, and the co-wr
 | Hold right ⌥ | Talk |
 | ⌘K | Type a request |
 | ⇧⌘K | Talk without holding a key |
+| ⌥↩︎ | Ask for notes only, from the command bar |
 | ⌘. | Stop the co-writer |
-| ⌃⌘1 | Answer with edits |
-| ⌃⌘2 | Answer with notes instead of edits |
 | ⌘↩︎ | Keep the change |
 | ⌘⌫ | Revert the change |
 | ⇧⌘↩︎ | Keep all changes |

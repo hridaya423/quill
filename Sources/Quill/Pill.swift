@@ -47,7 +47,7 @@ struct Pill: View {
         if chrome.commanding { return "command" }
         if chrome.coach != nil, ws.phase == .idle { return "coach" }
         switch ws.phase {
-        case .idle: return pending > 0 ? "review\(pending)" : chrome.hinting ? "hint" : nil
+        case .idle: return pending > 0 ? "review\(pending)" : !ws.learned.isEmpty ? "learned" : chrome.hinting ? "hint" : nil
         case .listening: return "listening"
         case .thinking(let a, _): return "thinking" + a
         case .applying(let n): return "applying\(n)"
@@ -76,7 +76,7 @@ struct Pill: View {
         } else {
             switch ws.phase {
             case .idle:
-                if pending > 0 { reviewRow } else { hint }
+                if pending > 0 { reviewRow } else if !ws.learned.isEmpty { learned } else { hint }
             case .listening(let text):
                 listening(text)
             case .thinking(let activity, let words):
@@ -106,7 +106,7 @@ struct Pill: View {
                 .font(.voice(18)).foregroundStyle(Color.ink).lineSpacing(2).fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 10) {
                 Button {
-                    ws.ask("Make this sentence say what I mean, in my voice.", mode: .guided)
+                    ws.ask("Make this sentence say what I mean, in my voice.")
                 } label: {
                     HStack(spacing: 8) {
                         Text("Make it say what I mean").font(.voice(17, .medium))
@@ -133,6 +133,35 @@ struct Pill: View {
         }
         .font(.system(size: 12))
         .foregroundStyle(Color.soft)
+    }
+
+    private var learned: some View {
+        HStack(spacing: 12) {
+            Circle().fill(Color.accentInk).frame(width: 7, height: 7)
+            HStack(spacing: 6) {
+                Text("Learned: \(ws.learned[0].components(separatedBy: " Example:")[0])")
+                    .font(.voice(17)).foregroundStyle(Color.ink).lineLimit(1).truncationMode(.tail)
+                if ws.learned.count > 1 {
+                    Text("+\(ws.learned.count - 1) more").font(.system(size: 12)).foregroundStyle(Color.soft).fixedSize()
+                }
+            }
+            .frame(maxWidth: 380, alignment: .leading)
+            Rectangle().fill(Color(nsColor: Theme.rule)).frame(width: 1, height: 16)
+            Button("Undo") { ws.forgetLearned() }
+                .buttonStyle(.plain).foregroundStyle(Color.soft)
+                .help("Forget what Quill just learned")
+            Button("Open Voice.md") {
+                ws.learned = []
+                ws.refreshLater()
+                ws.open(ws.keeper.url)
+            }
+            .buttonStyle(.plain).foregroundStyle(Color.accentInk)
+            Button { ws.learned = [] } label: { Image(systemName: "xmark").font(.system(size: 10, weight: .semibold)) }
+                .buttonStyle(.plain).foregroundStyle(Color.soft)
+                .help("Dismiss").accessibilityLabel("Dismiss")
+        }
+        .font(.system(size: 12.5, weight: .medium))
+        .fixedSize()
     }
 
     private var index: Int? {
@@ -223,14 +252,17 @@ struct Pill: View {
             Text(message).font(.system(size: 13)).foregroundStyle(Color.ink).lineLimit(3).frame(maxWidth: 420, alignment: .leading)
                 .fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)
-            if let remedy = ws.remedy {
-                Button(remedy.label) {
-                    remedy.action()
-                    ws.phase = .idle
+            if let action = ws.action {
+                Button { ws.act() } label: {
+                    HStack(spacing: 6) {
+                        Text(action)
+                        Text("↩").font(.system(size: 11, weight: .medium)).opacity(0.7)
+                    }
                 }
                 .buttonStyle(.plain)
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(Color.accentInk)
+                .fixedSize()
             }
             Button { ws.phase = .idle } label: { Image(systemName: "xmark").font(.system(size: 10, weight: .semibold)) }
                 .buttonStyle(.plain).foregroundStyle(Color.soft)
@@ -304,29 +336,15 @@ struct Pill: View {
             }
             HStack(spacing: 10) {
                 Image(systemName: "sparkle").font(.system(size: 13, weight: .medium)).foregroundStyle(Color.accentInk)
-                if chrome.selectedWords > 0 {
-                    Text(chrome.selectedWords == 1 ? "1 word" : "\(chrome.selectedWords) words")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(Color.accentInk)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 2.5)
-                        .background(Capsule().fill(Color.accentInk.opacity(0.12)))
-                        .help("Your request is about the selected text")
-                }
-                TextField(chrome.selectedWords > 0 ? "Ask about the selection…" : ws.company.isEmpty ? "Ask Quill to change or check something…" : "Ask \(([ws.spec] + ws.company).map(\.name).joined(separator: ", "))…", text: $chrome.draft)
+                    TextField(chrome.selectedWords > 0 ? "Ask about the selection…" : ws.company.isEmpty ? "Ask Quill to change or check something…" : "Ask \(([ws.spec] + ws.company).map(\.name).joined(separator: ", "))…", text: $chrome.draft)
                     .textFieldStyle(.plain)
                     .font(.voice(18))
                     .foregroundStyle(Color.ink)
                     .focused($focused)
-                    .frame(width: chrome.selectedWords > 0 ? 380 : 440)
+                    .frame(width: 440)
                     .onSubmit {
                         if let m = suggestions[safe: pick] { return accept(m) }
-                        let words = chrome.draft.trimmingCharacters(in: .whitespacesAndNewlines)
-                        guard !words.isEmpty else { return }
-                        chrome.draft = ""
-                        chrome.commanding = false
-                        chrome.remember(words)
-                        ws.ask(words)
+                        chrome.send(false)
                     }
                     .onKeyPress(.upArrow) { suggestions.isEmpty ? step(-1) : move(-1) }
                     .onKeyPress(.downArrow) { suggestions.isEmpty ? step(1) : move(1) }
@@ -337,21 +355,14 @@ struct Pill: View {
                     }
                     .onChange(of: chrome.draft) { pick = 0 }
                     .onExitCommand { chrome.commanding = false }
-                Keycap("↩").opacity(chrome.draft.isEmpty ? 0.4 : 1)
-            }
-            if let scope = ws.scope {
-                HStack(spacing: 5) {
-                    Image(systemName: "folder").font(.system(size: 10, weight: .medium))
-                    Text(scope).lineLimit(1).truncationMode(.head)
+                if chrome.option {
+                    Text("Notes only").font(.system(size: 11, weight: .medium)).foregroundStyle(Color.accentInk).fixedSize()
+                        .transition(.opacity)
                 }
-                .font(.system(size: 11))
-                .foregroundStyle(Color.soft)
-                .padding(.leading, 23)
-                .padding(.top, 2)
-                .frame(maxWidth: 470, alignment: .leading)
-                .help("The co-writer starts in this folder when you ask about the project")
-                .accessibilityLabel("Reads \(scope)")
+                Keycap(chrome.option ? "⌥↩" : "↩").opacity(chrome.draft.isEmpty ? 0.4 : 1)
             }
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: chrome.option)
+            Reading(ws: ws, chrome: chrome).padding(.leading, 23).padding(.top, 2)
         }
         .onAppear { focused = true }
     }
@@ -395,6 +406,59 @@ struct Pill: View {
     }
 }
 
+struct Reading: View {
+    var ws: Workspace
+    var chrome: Chrome
+
+    private var place: String {
+        switch ws.reads(for: chrome.draft).place {
+        case .selection: chrome.selectedWords == 1 ? "The selection · 1 word" : "The selection · \(chrome.selectedWords) words"
+        case .paragraph: "This paragraph"
+        case .note: "The note"
+        }
+    }
+
+    var body: some View {
+        let links = ws.reads(for: chrome.draft).links.filter { !ws.excluded.contains($0) }
+        HStack(spacing: 6) {
+            Text(place)
+                .foregroundStyle(Color.accentInk)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 3)
+                .background(Capsule().fill(Color.accentInk.opacity(0.12)))
+                .help("What “this” means in your request")
+            ForEach(links, id: \.self) { link in
+                HStack(spacing: 4) {
+                    Image(systemName: "link").font(.system(size: 9.5, weight: .semibold)).foregroundStyle(Color.soft)
+                    Text(Links.site(link) ?? link.absoluteString).lineLimit(1)
+                    Button { ws.exclude(link) } label: {
+                        Image(systemName: "xmark").font(.system(size: 8, weight: .bold)).frame(width: 14, height: 14).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain).foregroundStyle(Color.soft)
+                    .help("Don't read this link").accessibilityLabel("Don't read \(Links.site(link) ?? "this link")")
+                }
+                .foregroundStyle(Color.ink)
+                .padding(.leading, 7).padding(.trailing, 3)
+                .padding(.vertical, 3)
+                .background(Capsule().fill(Color.ink.opacity(0.06)))
+                .help(link.absoluteString)
+            }
+            if let scope = ws.scope {
+                HStack(spacing: 4) {
+                    Image(systemName: "folder").font(.system(size: 9.5, weight: .medium))
+                    Text(scope).lineLimit(1).truncationMode(.head)
+                }
+                .foregroundStyle(Color.soft)
+                .padding(.leading, 2)
+                .help("The co-writer starts in this folder when you ask about the project")
+                .accessibilityLabel("Reads \(scope)")
+            }
+        }
+        .font(.system(size: 11, weight: .medium))
+        .frame(maxWidth: 470, alignment: .leading)
+    }
+}
+
 struct Sources: View {
     var ws: Workspace
 
@@ -405,8 +469,8 @@ struct Sources: View {
             ForEach(shown, id: \.self) { url in
                 Button { ws.reveal(url) } label: {
                     HStack(spacing: 4) {
-                        Image(systemName: (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true ? "folder" : "doc.text").font(.system(size: 10))
-                        Text(url.lastPathComponent).lineLimit(1)
+                        Image(systemName: !url.isFileURL ? "link" : (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true ? "folder" : "doc.text").font(.system(size: 10))
+                        Text(url.isFileURL ? url.lastPathComponent : Links.site(url) ?? url.absoluteString).lineLimit(1)
                     }
                     .font(.system(size: 11.5, weight: .medium))
                     .foregroundStyle(Color.ink)
@@ -416,7 +480,7 @@ struct Sources: View {
                     .contentShape(Capsule())
                 }
                 .buttonStyle(Press())
-                .help(url.path.replacingOccurrences(of: NSHomeDirectory(), with: "~"))
+                .help(url.isFileURL ? url.path.replacingOccurrences(of: NSHomeDirectory(), with: "~") : url.absoluteString)
             }
             if ws.sources.count > shown.count {
                 Text("+\(ws.sources.count - shown.count) more").font(.system(size: 11.5)).foregroundStyle(Color.soft)
@@ -462,42 +526,14 @@ struct Waveform: View {
 
 struct Reply: View {
     var text: String
-    @State private var open = false
-    @Environment(\.accessibilityReduceMotion) private var still
-
-    private var styled: AttributedString {
-        (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(text)
-    }
-
-    private var long: Bool { text.count > 360 || text.filter { $0 == "\n" }.count > 4 }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Group {
-                if open {
-                    ScrollView { prose(nil) }.frame(maxHeight: 320)
-                } else {
-                    prose(long ? 6 : nil)
-                }
-            }
-            .frame(width: 480, alignment: .leading)
-            if long {
-                Button(open ? "Show less" : "Show all") { withAnimation(still ? nil : morph) { open.toggle() } }
-                    .buttonStyle(.plain)
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(Color.soft)
-            }
-        }
-    }
-
-    private func prose(_ limit: Int?) -> some View {
-        Text(styled)
+        Text((try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(text))
             .font(.voice(17))
             .foregroundStyle(Color.ink)
             .lineSpacing(3)
-            .lineLimit(limit)
             .textSelection(.enabled)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: 480, alignment: .leading)
             .fixedSize(horizontal: false, vertical: true)
     }
 }

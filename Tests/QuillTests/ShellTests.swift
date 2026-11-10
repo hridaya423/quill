@@ -44,7 +44,7 @@ struct ShellTests {
         let menu = Self.items(AppDelegate().menu())
         let readme = try String(contentsOf: URL(fileURLWithPath: #filePath).appending(path: "../../../README.md").standardizedFileURL, encoding: .utf8).replacingOccurrences(of: "\u{FE0E}", with: "")
         for s in Shortcut.all {
-            #expect(menu.contains { $0.keyEquivalent == s.key && $0.keyEquivalentModifierMask == s.mods }, "\(s.title) \(s.keys)")
+            #expect(!s.inMenu || menu.contains { $0.keyEquivalent == s.key && $0.keyEquivalentModifierMask == s.mods }, "\(s.title) \(s.keys)")
             #expect(readme.contains("| \(s.keys) |"), "README lacks \(s.keys)")
         }
     }

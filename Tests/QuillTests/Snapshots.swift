@@ -159,19 +159,24 @@ struct Snapshots {
             await shot("decided")
             ws.phase = .said("Tightened the opening to one confident sentence.")
             await shot("said")
-            ws.phase = .said(readable("""
-            <notes>[{"quote": "x", "note": "y"}]</notes>
-            The draft is clear, but three things hold it back.
-
-            - **Opening:** it hedges three times before it says anything. Lead with the claim.
-            - **Middle:** the second paragraph repeats the first. Cut it or merge the one new fact.
-            - **Ending:** the last line restates the title. End on what the reader can do next.
-
-            ## Smaller things
-            * "Basically" appears four times.
-            * Two sentences run past forty words.
-            """))
-            await shot("said-long")
+            ws.transcript[ws.current!] = [Line(words: "what do you think?", reply: "It lands, but the opening hedges three times before it says anything. Lead with the claim, then let the second paragraph carry the proof.", quote: "Writers lose hours to editing. Lumen gives them an editor that listens, then sh")]
+            ws.reopen()
+            await shot("said-margin")
+            ws.phase = .idle
+            await shot("reply-margin")
+            ws.margin = []
+            await shot("reply-mark")
+            ws.transcript[ws.current!] = nil
+            ws.learned = ["Keep lowercase starts.", "Cut hedges.", "Lead with the verb."]
+            await shot("learned")
+            ws.learned = ["Leave “basically” when it is yours."]
+            await shot("learned-one")
+            ws.learned = []
+            let body = editor.text.buffer.range(of: "Writers lose hours")
+            editor.text.setSelectedRange(NSRange(location: body.location + 4, length: 0))
+            ws.phase = .listening("tighten this")
+            await shot("listening-scope")
+            ws.phase = .idle
             ws.sources = ["Honey/edvideo/README.md", "Honey/edvideo/PLAN.md", "Honey/edvideo/docs", "Honey/edvideo/AGENTS.md", "Honey/edvideo/brand"]
                 .map { URL(fileURLWithPath: NSHomeDirectory()).appending(path: $0) }
             ws.phase = .said("I drafted the LiveFrame pitch from the README and the plan.")
@@ -182,17 +187,30 @@ struct Snapshots {
             await shot("mention")
             editor.chrome.draft = ""
             editor.chrome.commanding = false
-            ws.phase = .failed("Claude Code stopped responding. Check that Node is installed, then try again.")
-            await shot("failed")
+            ws.installed["codex"] = true
+            for (recovery, name) in [(Recovery.none, "failed"), (.retry, "failed-retry"), (.another, "failed-another"), (.signIn, "failed-signin"), (.settings, "failed-settings")] {
+                ws.fail("Claude Code stopped responding. Check that Node is installed, then try again.", recovery: recovery)
+                await shot(name)
+            }
             ws.phase = .idle
             editor.chrome.commanding = true
             await shot("command")
             editor.chrome.commanding = false
+            editor.chrome.draft = "use https://lu.ma/dm9hcg5q and https://docs.google.com/document/d/1/edit for this"
+            editor.chrome.commanding = true
+            await shot("command-links")
+            editor.chrome.option = true
+            await shot("command-notes-only")
+            editor.chrome.option = false
+            editor.chrome.commanding = false
+            editor.chrome.draft = ""
+            editor.text.setSelectedRange(editor.text.buffer.range(of: "kind of build a tool that maybe helps"))
             editor.chrome.selectedWords = 7
             editor.chrome.commanding = true
             await shot("command-selection")
             editor.chrome.selectedWords = 0
             editor.chrome.commanding = false
+            editor.text.setSelectedRange(NSRange(location: 0, length: 0))
             let pitch = editor.text.buffer
             let hedge = pitch.range(of: "We are basically trying to kind of build a tool that maybe helps people write better, in a way.")
             if hedge.location != NSNotFound {

@@ -27,7 +27,7 @@ struct KeeperTests {
 
     func record(_ request: String, to ledger: URL) {
         let e = Exchange(request: request, before: "a", proposed: "b", final: "b", outcome: .kept)
-        Ledger.append(TurnRecord(id: UUID().uuidString, at: .now, note: "n.md", request: request, mode: "guided", agent: "claude", held: [], retried: false, exchanges: [e]), to: ledger)
+        Ledger.append(TurnRecord(id: UUID().uuidString, at: .now, note: "n.md", request: request, agent: "claude", held: [], retried: false, exchanges: [e]), to: ledger)
     }
 
     @Test func aFailedLessonWaitsForFiveMoreRequests() async throws {

@@ -17,6 +17,8 @@ final class Chrome {
     var stash = ""
     var searching = false
     var onboarding = false
+    var option = false
+    @ObservationIgnored var send: (Bool) -> Void = { _ in }
     var talkKey = Prefs.talkKey {
         didSet { Prefs.talkKey = talkKey }
     }
@@ -195,7 +197,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         - Select a passage first and "this" means that passage.
         - Put the caret in a change to see what it replaced. ⌘↩ keeps it, ⌘⌫ reverts it, ⌘] jumps to the next one.
         - One ⌘Z takes back a whole request.
-        - Ask *"what do you think?"* for an opinion without edits.
+        - Ask *"what do you think?"* and the co-writer leaves notes in the margin instead of editing. Say *"just notes"*, or press ⌥↩ when you type, to make sure.
         """
         try? welcome.write(to: vault.appending(path: "Welcome.md"), atomically: true, encoding: .utf8)
     }
@@ -327,10 +329,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             item("Next Change", #selector(nextChange), .next, target: self),
             item("Previous Change", #selector(previousChange), .previous, target: self),
             .separator(),
-            .sectionHeader(title: "Answer With"),
-            item("Edits", #selector(guided), .edits, target: self),
-            item("Notes", #selector(notesMode), .notes, target: self),
-            .separator(),
             agentsItem,
             modelsItem,
         ])
@@ -434,8 +432,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if desk.sidebar.isCollapsed { desk.sidebar.animator().isCollapsed = false }
         editor.chrome.searching = true
     }
-    @objc private func guided() { ws.mode = .guided }
-    @objc private func notesMode() { ws.mode = .notes }
     @objc private func save() { ws.flushSave() }
     @objc private func chooseAgent(_ sender: NSMenuItem) { ws.agentID = AgentSpec.all[sender.tag].id }
     @objc private func reveal() {
@@ -567,7 +563,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     static func follow(_ source: Desk, _ all: @escaping @MainActor @Sendable () -> [Desk]) {
         withObservationTracking {
-            _ = (source.ws.agentID, source.ws.mode, source.ws.crew, source.editor.chrome.talkKey, source.editor.chrome.face)
+            _ = (source.ws.agentID, source.ws.learn, source.ws.crew, source.editor.chrome.talkKey, source.editor.chrome.face)
         } onChange: { [weak source] in
             Task { @MainActor in
                 guard let source else { return }
@@ -581,7 +577,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let ws = source.ws, chrome = source.editor.chrome
         for d in all where d !== source {
             d.ws.agentID = ws.agentID
-            if d.ws.mode != ws.mode { d.ws.mode = ws.mode }
+            if d.ws.learn != ws.learn { d.ws.learn = ws.learn }
             for id in Set(d.ws.crew).symmetricDifference(ws.crew) { d.ws.toggle(mate: id) }
             if d.editor.chrome.talkKey != chrome.talkKey { d.editor.chrome.talkKey = chrome.talkKey }
             if d.editor.chrome.face != chrome.face { d.editor.chrome.face = chrome.face }
@@ -591,8 +587,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         guard !desks.isEmpty else { return false }
         switch item.action {
-        case #selector(guided): item.state = ws.mode == .guided ? .on : .off
-        case #selector(notesMode): item.state = ws.mode == .notes ? .on : .off
         case #selector(chooseAgent(_:)):
             let spec = AgentSpec.all[item.tag]
             item.state = ws.agentID == spec.id ? .on : .off
@@ -796,6 +790,7 @@ final class EditorController: NSViewController {
         view = root
 
         ws.attach(text)
+        chrome.send = { [weak self] in self?.send(notesOnly: $0) }
         let review = text.onReview
         text.onReview = { [weak self] in
             review?()
@@ -917,6 +912,7 @@ final class EditorController: NSViewController {
                     self.text.focus()
                 }
                 self.layoutNotes()
+                if case .listening = self.ws.phase { self.text.tint(self.ws.reads(for: "").range) } else { self.text.tint(nil) }
                 self.afterTurn()
                 self.observe()
             }
@@ -1003,35 +999,59 @@ final class EditorController: NSViewController {
             }
         }
         monitor = NSEvent.addLocalMonitorForEvents(matching: [.flagsChanged, .keyDown]) { [weak self] event in
-            guard let self, event.window == self.view.window, !self.chrome.onboarding else { return event }
-            if event.type == .keyDown {
-                if self.toggled, event.keyCode == 36 || event.keyCode == 76 {
-                    self.toggleTalk()
-                    return nil
-                }
-                if self.holding, !self.toggled { self.chord = true; self.ws.cancelTurn(); self.holding = false }
-                if event.keyCode == 53 {
-                    if self.toggled { self.toggled = false; self.holding = false; self.ws.cancelTurn(); return nil }
-                    if self.chrome.commanding { self.chrome.commanding = false; return nil }
-                    switch self.ws.phase {
-                    case .idle: break
-                    case .thinking, .applying: self.ws.cancelTurn(); return nil
-                    default: self.ws.phase = .idle; return nil
-                    }
-                }
-                return event
+            self?.handle(event) ?? event
+        }
+    }
+
+    func handle(_ event: NSEvent) -> NSEvent? {
+        guard event.window == view.window, !chrome.onboarding else { return event }
+        let mods = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        if event.type == .keyDown {
+            let enter = event.keyCode == 36 || event.keyCode == 76
+            if toggled, enter {
+                toggleTalk()
+                return nil
             }
-            let key = self.chrome.talkKey
-            guard event.keyCode == key.keyCode, !self.toggled else { return event }
-            let raw = event.modifierFlags.rawValue
-            let down: Bool = switch key {
-            case .rightOption: raw & 0x40 != 0 && event.modifierFlags.intersection([.command, .control, .shift]).isEmpty
-            case .rightCommand: raw & 0x10 != 0 && event.modifierFlags.intersection([.option, .control, .shift]).isEmpty
-            case .fn: event.modifierFlags.contains(.function) && event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty
+            if holding, !toggled { chord = true; ws.cancelTurn(); holding = false }
+            if enter, chrome.commanding, mods == .option {
+                send(notesOnly: true)
+                return nil
             }
-            if down, !self.holding { self.press() } else if !down, self.holding { self.release() }
+            if enter, mods.isEmpty, !chrome.commanding, case .failed = ws.phase, ws.action != nil {
+                ws.act()
+                return nil
+            }
+            if event.keyCode == 53 {
+                if toggled { toggled = false; holding = false; ws.cancelTurn(); return nil }
+                if chrome.commanding { chrome.commanding = false; return nil }
+                switch ws.phase {
+                case .idle: break
+                case .thinking, .applying: ws.cancelTurn(); return nil
+                default: ws.phase = .idle; return nil
+                }
+            }
             return event
         }
+        chrome.option = mods == .option
+        let key = chrome.talkKey
+        guard event.keyCode == key.keyCode, !toggled, !chrome.commanding || holding else { return event }
+        let raw = event.modifierFlags.rawValue
+        let down: Bool = switch key {
+        case .rightOption: raw & 0x40 != 0 && event.modifierFlags.intersection([.command, .control, .shift]).isEmpty
+        case .rightCommand: raw & 0x10 != 0 && event.modifierFlags.intersection([.option, .control, .shift]).isEmpty
+        case .fn: event.modifierFlags.contains(.function) && event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty
+        }
+        if down, !holding { press() } else if !down, holding { release() }
+        return event
+    }
+
+    func send(notesOnly: Bool = false) {
+        let words = chrome.draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !words.isEmpty else { return }
+        chrome.draft = ""
+        chrome.commanding = false
+        chrome.remember(words)
+        ws.ask(words, notesOnly: notesOnly)
     }
 
     private func press() {
@@ -1089,10 +1109,10 @@ final class EditorController: NSViewController {
     }
 
     private func apply(_ note: MarginNote) {
-        guard !ws.busy else { return }
+        guard !ws.busy, !note.reply else { return }
         Ledger.event("note-applied", detail: "\(note.lens ?? "-"): \(note.note)")
         ws.margin.removeAll { $0.id == note.id }
-        ws.ask("Apply your note about \"\(note.quote)\": \(note.note)", mode: .guided)
+        ws.ask("Apply your note about \"\(note.quote)\": \(note.note)")
     }
 }
 
@@ -1236,6 +1256,18 @@ struct Sidebar: View {
                 if shown.isEmpty, !query.isEmpty {
                     Text("No notes match “\(query)”").font(.system(size: 12)).foregroundStyle(Color.soft)
                 }
+            }
+            if ws.lastReply != nil, ws.phase == .idle, !ws.margin.contains(where: \.reply) {
+                Button { ws.reopen() } label: {
+                    Label("Last reply", systemImage: "text.bubble")
+                        .font(.system(size: 11.5, weight: .medium)).foregroundStyle(Color.soft)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(Press())
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 22).padding(.bottom, 2)
+                .help("Show the last reply again")
+                .transition(.opacity)
             }
             AgentBadge(ws: ws, settings: settings)
         }
@@ -1446,7 +1478,7 @@ struct AgentBadge: View {
     }
 
     private var detail: String {
-        [ws.model?.name, ws.mode == .notes ? "Notes" : nil, ws.company.isEmpty ? nil : "with " + ws.company.map(\.name).joined(separator: ", ")]
+        [ws.model?.name, ws.company.isEmpty ? nil : "with " + ws.company.map(\.name).joined(separator: ", ")]
             .compactMap { $0 }.joined(separator: " · ")
     }
 
@@ -1464,12 +1496,6 @@ struct AgentBadge: View {
                     Button("More Models…") { settings(.cowriters) }
                 }
             }
-            Divider()
-            Picker("Answer with", selection: $ws.mode) {
-                Text("Edits").tag(Mode.guided)
-                Text("Notes").tag(Mode.notes)
-            }
-            .pickerStyle(.inline)
             Divider()
             Menu("Co-writer") {
                 Picker("Co-writer", selection: $ws.agentID) {
@@ -1534,7 +1560,7 @@ struct AgentBadge: View {
         .animation(.easeOut(duration: 0.12), value: hovering)
         .padding(.horizontal, 10)
         .padding(.bottom, 10)
-        .help("Co-writer, model, and how it answers")
+        .help("Co-writer and model")
         .accessibilityLabel("\(ws.spec.name)\(ws.company.isEmpty ? "" : ", also asking " + ws.company.map(\.name).joined(separator: ", ")), \(note ?? detail)")
     }
 }

@@ -2,7 +2,7 @@ import { StateEffect, StateField, type Range } from '@codemirror/state';
 import { Decoration, EditorView, ViewPlugin, type ViewUpdate } from '@codemirror/view';
 import { local, place, post } from './bridge';
 
-export type NoteSpec = { id: number; from: number; to: number; lens: string | null; note: string };
+export type NoteSpec = { id: number; from: number; to: number; lens: string | null; note: string; reply?: boolean };
 type Notes = { list: NoteSpec[]; active: number | null; busy: boolean };
 
 export const setNotes = StateEffect.define<Notes>();
@@ -18,7 +18,7 @@ const field = StateField.define<Notes>({
     EditorView.decorations.compute([f], (state) => {
       const { list, active } = state.field(f);
       const ranges: Range<Decoration>[] = list
-        .filter((n) => n.to > n.from)
+        .filter((n) => n.to > n.from && !n.reply)
         .map((n) => Decoration.mark({ class: n.id === active ? 'cm-note cm-note-on' : 'cm-note' }).range(n.from, n.to));
       return Decoration.set(ranges, true);
     }),
@@ -28,8 +28,13 @@ const field = StateField.define<Notes>({
 
 function card(note: NoteSpec) {
   const el = document.createElement('div');
-  el.className = 'cm-note-card';
-  if (note.lens) {
+  el.className = note.reply ? 'cm-note-card cm-note-reply' : 'cm-note-card';
+  if (note.reply) {
+    const by = document.createElement('div');
+    by.className = 'cm-note-lens';
+    by.textContent = 'Reply';
+    el.appendChild(by);
+  } else if (note.lens) {
     const lens = document.createElement('div');
     lens.className = 'cm-note-lens';
     lens.textContent = note.lens;
@@ -41,15 +46,19 @@ function card(note: NoteSpec) {
   el.appendChild(body);
   const actions = document.createElement('div');
   actions.className = 'cm-note-actions';
-  const apply = document.createElement('button');
-  apply.className = 'cm-note-apply';
-  apply.textContent = 'Apply';
   const dismiss = document.createElement('button');
   dismiss.textContent = 'Dismiss';
-  for (const b of [apply, dismiss]) b.addEventListener('mousedown', (e) => e.preventDefault());
-  apply.addEventListener('click', () => post({ type: 'applyNote', id: note.id }));
+  dismiss.addEventListener('mousedown', (e) => e.preventDefault());
   dismiss.addEventListener('click', () => post({ type: 'dismissNote', id: note.id }));
-  actions.append(apply, dismiss);
+  if (!note.reply) {
+    const apply = document.createElement('button');
+    apply.className = 'cm-note-apply';
+    apply.textContent = 'Apply';
+    apply.addEventListener('mousedown', (e) => e.preventDefault());
+    apply.addEventListener('click', () => post({ type: 'applyNote', id: note.id }));
+    actions.append(apply);
+  }
+  actions.append(dismiss);
   el.appendChild(actions);
   el.addEventListener('mouseenter', () => post({ type: 'noteHover', id: note.id }));
   el.addEventListener('mouseleave', () => post({ type: 'noteHover', id: null }));
@@ -86,9 +95,11 @@ const margin = ViewPlugin.fromClass(
           this.cards.set(note.id, el);
         }
         el.classList.toggle('cm-note-card-on', note.id === active);
-        const apply = el.querySelector<HTMLButtonElement>('.cm-note-apply')!;
-        apply.disabled = busy;
-        apply.title = busy ? 'Wait for the current request to finish' : 'Ask Quill to make this edit';
+        const apply = el.querySelector<HTMLButtonElement>('.cm-note-apply');
+        if (apply) {
+          apply.disabled = busy;
+          apply.title = busy ? 'Wait for the current request to finish' : 'Ask Quill to make this edit';
+        }
       }
       this.measure();
     }
@@ -126,4 +137,19 @@ const margin = ViewPlugin.fromClass(
   },
 );
 
-export const notes = [field, margin];
+export const setTint = StateEffect.define<{ from: number; to: number } | null>();
+
+const tint = StateField.define<{ from: number; to: number } | null>({
+  create: () => null,
+  update(value, tr) {
+    for (const e of tr.effects) if (e.is(setTint)) return e.value;
+    return value && tr.docChanged ? { from: tr.changes.mapPos(value.from, 1), to: tr.changes.mapPos(value.to, -1) } : value;
+  },
+  provide: (f) =>
+    EditorView.decorations.compute([f], (state) => {
+      const r = state.field(f);
+      return r && r.to > r.from ? Decoration.set([Decoration.mark({ class: 'cm-scope' }).range(r.from, r.to)]) : Decoration.none;
+    }),
+});
+
+export const notes = [field, margin, tint];

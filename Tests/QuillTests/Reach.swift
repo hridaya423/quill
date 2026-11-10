@@ -18,7 +18,7 @@ struct Reach {
             let agent = AgentSpec.named(id).make()
             defer { agent.shutdown() }
             try await agent.prepare(cwd: desk, readable: [])
-            let request = Request(words: "go into Honey/edvideo and draft a demo video pitch", title: "Pitch", path: file.path, text: base, selection: nil, mode: .guided)
+            let request = Request(words: "go into Honey/edvideo and draft a demo video pitch", title: "Pitch", path: file.path, text: base, selection: nil)
             var reply = ""
             var steps: [String] = []
             var read: [String] = []
@@ -100,7 +100,7 @@ struct Architecture {
         let agent = AgentSpec.named(Self.agent!).make()
         defer { agent.shutdown() }
         try await agent.prepare(cwd: file.deletingLastPathComponent(), readable: [root])
-        let request = Request(words: "architecture diagram", title: "architecture", path: file.path, text: base, selection: nil, mode: .guided, folder: file.deletingLastPathComponent().path, root: root.path)
+        let request = Request(words: "architecture diagram", title: "architecture", path: file.path, text: base, selection: nil, folder: file.deletingLastPathComponent().path, root: root.path)
         var read: [String] = []
         try await agent.send(prompt(request, canEditFiles: agent.canEditFiles, briefing: Guide.briefing()), file: file, base: base, links: []) { e in
             switch e {

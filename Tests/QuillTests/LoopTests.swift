@@ -496,13 +496,14 @@ struct LoopTests {
         text.load(linked)
         let doc = text.buffer
         text.setSelectedRange(NSRange(location: doc.range(of: "Brief").location + 2, length: 0))
-        #expect(ws.reads(for: "use the brief") == Reads(place: "the note", links: [brief]))
+        #expect(ws.reads(for: "use the brief") == Reads(place: .paragraph(doc.range(of: "Brief: \(brief.absoluteString)")), links: [brief]))
         #expect(ws.reads(for: "and \(asked.absoluteString)").links == [asked, brief])
-        text.setSelectedRange(doc.range(of: "Other: \(other.absoluteString)"))
-        #expect(ws.reads(for: "fix this") == Reads(place: "the selection", links: [other]))
+        let picked = doc.range(of: "Other: \(other.absoluteString)")
+        text.setSelectedRange(picked)
+        #expect(ws.reads(for: "fix this") == Reads(place: .selection(picked), links: [other]))
         #expect(ws.reads(for: "fix this").hosts == ["nothing.invalid"])
         text.setSelectedRange(NSRange(location: 2, length: 0))
-        #expect(ws.reads(for: "tighten").links.isEmpty)
+        #expect(ws.reads(for: "tighten") == Reads(place: .note, links: []))
 
         Links.cache[brief] = (Links.Page(url: brief, text: "Theme: climate. Teams of four."), .now)
         defer { Links.cache[brief] = nil }
@@ -513,6 +514,8 @@ struct LoopTests {
         #expect(first.contains("<source url=\"\(brief.absoluteString)\">\nTheme: climate. Teams of four.\n</source>"))
         #expect(!first.contains("Quill couldn't open"))
         #expect(agent.links.first == [brief])
+        #expect(first.contains("<paragraph>\nBrief: \(brief.absoluteString)\n</paragraph>"))
+        #expect(ws.sources == [brief])
 
         ws.exclude(brief)
         #expect(ws.excluded == [brief])
@@ -532,5 +535,160 @@ struct LoopTests {
         defer { ws.quit() }
         try await Task.sleep(for: .milliseconds(600))
         #expect(!FileManager.default.fileExists(atPath: ws.keeper.url.path))
+    }
+
+    @Test(.enabled(if: support != nil)) func turningLearningOffStopsAMeasureInFlight() async throws {
+        let vault = FileManager.default.temporaryDirectory.appending(path: "quill-learn-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: vault, withIntermediateDirectories: true)
+        try String(repeating: "We ship small tools that help people write. ", count: 40).write(to: vault.appending(path: "a.md"), atomically: true, encoding: .utf8)
+        let ws = Workspace(vault: vault)
+        ws.learn = true
+        defer { ws.learn = true }
+        let measuring = Task { await ws.measure() }
+        ws.learn = false
+        #expect(!Prefs.learn)
+        await measuring.value
+        #expect(!FileManager.default.fileExists(atPath: ws.keeper.url.path))
+        ws.learn = true
+        await ws.measure()
+        #expect(FileManager.default.fileExists(atPath: ws.keeper.url.path))
+    }
+
+    nonisolated static let noted = #"<notes>[{"quote": "basically trying to kind of build", "lens": "Cut", "note": "Cut the hedges."}]</notes>"#
+
+    func notesOnlyHolds(_ ws: Workspace, _ text: Page, _ agent: ScriptedAgent) {
+        #expect(agent.prompts.last?.contains("They asked for notes only. Don't edit the note.") == true)
+        #expect(text.text == Self.original)
+        #expect(ws.review.isEmpty)
+        #expect(ws.margin.map(\.note) == ["Cut the hedges."])
+        #expect(ws.phase == .said("One note in the margin."))
+    }
+
+    @Test(.enabled(if: support != nil)) func sayingJustNotesLeavesTheTextAlone() async throws {
+        let agent = ScriptedAgent([{ $0.replacingOccurrences(of: "basically ", with: "") }])
+        agent.reply = Self.noted
+        let (ws, text, _) = try await setup(agent)
+        defer { ws.quit() }
+        ws.ask("Just notes on the opening")
+        await settle(ws)
+        notesOnlyHolds(ws, text, agent)
+    }
+
+    @Test(.enabled(if: support != nil)) func theCoWriterCanAnswerWithNotes() async throws {
+        let agent = ScriptedAgent([{ $0 }])
+        agent.reply = Self.noted
+        let (ws, text, _) = try await setup(agent)
+        defer { ws.quit() }
+        ws.ask("what do you think of the opening?")
+        await settle(ws)
+        #expect(agent.prompts.last?.contains("They asked for notes only") == false)
+        #expect(text.text == Self.original)
+        #expect(ws.margin.map(\.quote) == ["basically trying to kind of build"])
+        #expect(ws.phase == .said("One note in the margin."))
+    }
+
+    @Test(.enabled(if: support != nil)) func aLongReplyStaysInTheMarginUntilDismissed() async throws {
+        let long = "It lands, but the opening hedges three times before it says anything. Lead with the claim and cut the rest."
+        let agent = ScriptedAgent([{ $0 }, { $0 }])
+        agent.reply = long
+        let (ws, text, _) = try await setup(agent)
+        defer { ws.quit() }
+        text.setSelectedRange(NSRange(location: text.buffer.range(of: "Writers lose").location + 3, length: 0))
+        ws.ask("what do you think?")
+        await settle(ws)
+        #expect(ws.phase == .said("Answered in the margin."))
+        let note = try #require(ws.margin.first)
+        #expect(note.reply && note.note == long && note.quote == "Writers lose hours to editing.")
+        ws.phase = .idle
+        try await type(text, "Today, ", at: text.buffer.range(of: "Writers lose").location)
+        ws.edited()
+        #expect(ws.margin.first?.note == long)
+        #expect(ws.margin.first?.range == text.buffer.range(of: "Writers lose hours to editing."))
+        ws.margin.removeAll()
+        ws.reopen()
+        #expect(ws.margin.first?.note == long)
+        agent.reply = "Cut the hedges."
+        ws.ask("and now?")
+        await settle(ws)
+        #expect(ws.phase == .said("Cut the hedges."))
+        #expect(ws.margin.isEmpty)
+    }
+
+    @Test(.enabled(if: support != nil)) func whatQuillLearnedShowsAndCanBeUndone() async throws {
+        let (ws, _, _) = try await setup(ScriptedAgent([]))
+        defer { ws.quit() }
+        ws.keeper.onLearned?(["Cut hedges."])
+        #expect(ws.learned == ["Cut hedges."])
+        ws.forgetLearned()
+        #expect(ws.learned.isEmpty)
+    }
+
+    @Test(.enabled(if: support != nil)) func eachFailureNamesItsOneAction() async throws {
+        let (ws, _, _) = try await setup(ScriptedAgent([]))
+        defer { ws.quit() }
+        var opened: [Pane?] = []
+        ws.showSettings = { opened.append($0) }
+        let named: [(Recovery, String?)] = [(.none, nil), (.retry, "Try again"), (.another, nil), (.signIn, "Sign in"), (.settings, "Open Settings")]
+        for (recovery, label) in named {
+            ws.fail("It stopped.", recovery: recovery)
+            #expect(ws.action == (recovery == .another ? ws.fallback.map { "Ask \($0.name)" } : label))
+        }
+        for recovery in [Recovery.signIn, .settings] {
+            ws.fail("It stopped.", recovery: recovery)
+            ws.act()
+            #expect(ws.phase == .idle)
+        }
+        #expect(opened == [.cowriters, .cowriters])
+        ws.fail("Quill needs the microphone to hear you.", remedy: ("Open Settings", { opened.append(nil) }))
+        #expect(ws.action == "Open Settings")
+        ws.act()
+        #expect(opened.count == 3 && ws.phase == .idle)
+    }
+
+    func desk(_ agent: ScriptedAgent) async throws -> (EditorController, NSWindow) {
+        let vault = FileManager.default.temporaryDirectory.appending(path: "quill-desk-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: vault, withIntermediateDirectories: true)
+        let note = vault.appending(path: "pitch.md")
+        try Self.original.write(to: note, atomically: true, encoding: .utf8)
+        let editor = EditorController(ws: Workspace(vault: vault))
+        let w = ShellTests.desk(editor)
+        try await QuillTests.until(8) { editor.text.ready }
+        editor.ws.replace(agent)
+        editor.ws.start()
+        editor.ws.open(note)
+        try await QuillTests.until { editor.text.text == Self.original }
+        return (editor, w)
+    }
+
+    func key(_ w: NSWindow, _ mods: NSEvent.ModifierFlags) -> NSEvent {
+        NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: mods, timestamp: 0, windowNumber: w.windowNumber, context: nil,
+                         characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36)!
+    }
+
+    @Test(.enabled(if: support != nil)) func optionReturnAsksForNotesOnly() async throws {
+        let agent = ScriptedAgent([{ $0.replacingOccurrences(of: "basically ", with: "") }])
+        agent.reply = Self.noted
+        let (editor, w) = try await desk(agent)
+        defer { editor.ws.quit(); w.close() }
+        editor.chrome.commanding = true
+        editor.chrome.draft = "tighten the opening"
+        #expect(editor.handle(key(w, .option)) == nil)
+        #expect(!editor.chrome.commanding && editor.chrome.draft.isEmpty)
+        await settle(editor.ws)
+        notesOnlyHolds(editor.ws, editor.text, agent)
+    }
+
+    @Test(.enabled(if: support != nil)) func returnTakesTheFailuresNextStep() async throws {
+        let (editor, w) = try await desk(ScriptedAgent([]))
+        defer { editor.ws.quit(); w.close() }
+        var opened: [Pane?] = []
+        editor.ws.showSettings = { opened.append($0) }
+        #expect(editor.handle(key(w, [])) != nil)
+        editor.ws.fail("Add your API key in Settings.", recovery: .settings)
+        #expect(editor.handle(key(w, [])) == nil)
+        #expect(opened == [.cowriters])
+        #expect(editor.ws.phase == .idle)
+        editor.ws.fail("Claude declined that one.")
+        #expect(editor.handle(key(w, [])) != nil)
     }
 }
