@@ -36,7 +36,7 @@ import Testing
           const card = document.querySelector('.cm-gloss');
           if (!card) return 'no card';
           const c = card.getBoundingClientRect();
-          if (c.width === 0 || c.height === 0) return 'empty card';
+          if (c.width === 0 || c.height === 0 || getComputedStyle(card).visibility === 'hidden') return 'hidden card';
           const hits = [...document.querySelectorAll('.cm-line')].filter((l) => {
             const r = l.getBoundingClientRect();
             return r.height > 0 && c.left < r.right && c.right > r.left && c.top < r.bottom && c.bottom > r.top;
@@ -222,6 +222,7 @@ struct EditorSnapshots {
                 split.addSplitViewItem(NSSplitViewItem(viewController: editor))
                 NSApp.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
                 let w = Snapshots.window(NSSize(width: width, height: 820), dark: dark)
+                w.isReleasedWhenClosed = false
                 w.contentViewController = split
                 w.setContentSize(NSSize(width: width, height: 820))
                 w.backgroundColor = Theme.paper

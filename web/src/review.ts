@@ -189,20 +189,16 @@ const gloss = ViewPlugin.fromClass(
           const left = scroller.left + Math.max(0, (width - column - (shifted ? 300 : 0)) / 2);
           const textLeft = left + (parseFloat(style.paddingLeft) || 0);
           const textRight = left + column - (parseFloat(style.paddingRight) || 0);
-          const slot = view.contentDOM.querySelector('.cm-gloss-room')?.getBoundingClientRect() ?? null;
-          return { top: start.top, room: scroller.right - textRight - 44, textLeft, textRight, slot };
+          const end = view.coordsAtPos(view.state.doc.lineAt(Math.min(Math.max(spec.from, spec.to - 1), view.state.doc.length)).to, -1) ?? start;
+          return { top: start.top, bottom: end.bottom, room: scroller.right - textRight - 44, textLeft, textRight };
         },
         write: (m, view) => {
           if (!m) return;
           const side = m.room >= 150;
           el.classList.toggle('cm-gloss-boxed', !side);
           el.style.width = `${side ? Math.min(220, m.room) : Math.min(300, m.textRight - m.textLeft)}px`;
-          el.style.visibility = side || m.slot ? '' : 'hidden';
-          const at = side ? { left: m.textRight + 24, top: m.top + 3 } : m.slot && { left: m.textLeft, top: m.slot.top + 8 };
-          if (at) {
-            const spot = local(view.scrollDOM, at);
-            place(el, spot.left, spot.top);
-          }
+          const spot = local(view.scrollDOM, side ? { left: m.textRight + 24, top: m.top + 3 } : { left: m.textLeft, top: m.bottom + 8 });
+          place(el, spot.left, spot.top);
           const height = side ? null : el.offsetHeight + 16;
           if (height !== view.state.field(room)) queueMicrotask(() => view.dispatch({ effects: setRoom.of(height) }));
         },
