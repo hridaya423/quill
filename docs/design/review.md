@@ -41,7 +41,7 @@ The co-writer is a reader in the margin, not a status word.
 
 ## Replies and notes
 
-There is no mode. The request decides: "fix this" edits, "what do you think?" leaves notes in the margin. ⌥↩ in the command bar, or saying "just notes", forces notes and Quill applies no edit. Applying a note turns it into a pending change in place.
+Quill has one way to ask. The request decides: "fix this" edits, "what do you think?" leaves notes in the margin. ⌥↩ in the command bar, or saying "just notes", forces notes and Quill applies no edit. Applying a note turns it into a pending change in place.
 
 The pill is the writer's voice, so nothing the writer must read lives on its timer. A reply of one short line shows in the pill and fades. A longer reply becomes a card in the margin beside the passage the request was about, and stays until dismissed. The pill says "Answered in the margin." **Last reply** at the sidebar foot brings the latest one back.
 
