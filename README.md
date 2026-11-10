@@ -63,7 +63,9 @@ Quill then opens a practice email. Hold the right ⌥ key and say "make it direc
 
 Hold the right ⌥ key and talk. Release the key to send. If you prefer to type, press ⌘K. To use another key, open **Settings > Shortcuts**.
 
-Select text first, and "this" means the selection. Ask a question, and the co-writer answers without a change.
+Select text first, and "this" means the selection. With only the caret placed, "this" means its paragraph. Under the field, Quill shows what the co-writer will read, including each link in the passage; click ✕ on a link to leave it out.
+
+Ask a question, or ask "what do you think?", and the co-writer answers without a change. A short answer shows in the pill. A longer one stays in the margin beside the passage until you dismiss it. Say "just notes", or press ⌥↩ in the command bar, to get notes without any edit.
 
 <details>
 <summary>Keyboard shortcuts</summary>
@@ -130,7 +132,7 @@ Quill uses the sign-in of each tool, so your current plan pays for the edits.
 
 ## Your voice
 
-`Voice.md` is in your notes folder. Quill reads it before every edit. Write your own rules under "My rules". Quill never changes that section. Quill adds to the other sections when you keep or revert a change.
+`Voice.md` is in your notes folder. Quill reads it before every edit. Write your own rules under "My rules". Quill never changes that section. Quill adds to the other sections when you keep or revert a change, and tells you when it learns a rule, with Undo. To stop learning, turn off **Learn my voice** in **Settings > Voice**.
 
 ## Build from source
 

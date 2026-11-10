@@ -9,7 +9,6 @@ rm -rf "$out"; mkdir -p "$vault" "$out/frames"
 cp scripts/fixtures/pitch.md "$vault/pitch.md"
 suite=app.quill.e2e
 defaults delete "$suite" >/dev/null 2>&1 || true
-defaults write "$suite" mode "${QUILL_MODE:-guided}"
 defaults write "$suite" agent "${QUILL_AGENT:-claude}"
 defaults write "$suite" onboarded -bool true
 defaults write "$suite" spoke -bool true

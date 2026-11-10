@@ -66,7 +66,6 @@ The script signs the app, builds `build/Quill.dmg`, sends the DMG to Apple for n
 | `QUILL_API_KEY` | app | The key for the Your API co-writer, when the Keychain has none |
 | `QUILL_IDENTITY` | `notarize.sh` | The signing identity. Default `Developer ID Application`. |
 | `QUILL_NOTARY` | `notarize.sh` | The `notarytool` keychain profile. Default `notary`. |
-| `QUILL_MODE` | `e2e.sh` | The mode to start in. Default `guided`. |
 | `QUILL_AGENT` | `e2e.sh` | The co-writer to use. Default `claude`. |
 | `QUILL_MODEL` | `e2e.sh` | The model for that co-writer |
 | `QUILL_SNAPSHOTS` | tests | Output folder for `Snapshots` |

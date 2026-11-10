@@ -22,7 +22,7 @@ People who write prose weekly (essays, docs, newsletters, fiction) and have not 
 2. Copy `scripts/fixtures/pitch.md` into a new empty folder, then launch with a clean profile so nothing carries over:
    `defaults delete app.quill.firstuse; open -n build/Quill.app --env QUILL_VAULT="$folder" --env QUILL_DEFAULTS=app.quill.firstuse --env QUILL_SUPPORT="$(mktemp -d)"`
 3. Click "Skip setup" in onboarding so the person starts in the editor, and open `pitch`.
-4. Choose Claude Code (or the Anthropic API) as the co-writer, with Guided Edits.
+4. Choose Claude Code (or the Anthropic API) as the co-writer.
 5. Before the person sits down, ask the co-writer: "cut the hedges from the first two paragraphs". Wait for the changes to land. You need at least three changes pending, and at least two of them in the first paragraph. If you get fewer, undo with ⌘Z and ask again.
 6. Start a screen recording of the Quill window (`screencapture -v -l <window id>` or QuickTime) and leave it running.
 7. Put the window at its default size and center the first paragraph.

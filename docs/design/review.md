@@ -39,9 +39,19 @@ The co-writer is a reader in the margin, not a status word.
 - **Writing:** the reply streams into the pill as it is written.
 - **Done:** the mark fades. The pill becomes the review pill.
 
+## Replies and notes
+
+There is no mode. The request decides: "fix this" edits, "what do you think?" leaves notes in the margin. ⌥↩ in the command bar, or saying "just notes", forces notes and Quill applies no edit. Applying a note turns it into a pending change in place.
+
+The pill is the writer's voice, so nothing the writer must read lives on its timer. A reply of one short line shows in the pill and fades. A longer reply becomes a card in the margin beside the passage the request was about, and stays until dismissed. The pill says "Answered in the margin." **Last reply** at the sidebar foot brings the latest one back.
+
+Before sending, the command bar shows what the co-writer will read: the selection, the paragraph with the caret, or the note; each link by its host, with an ✕ to leave it out; and the folder. While the talk key is held, the passage in scope takes the selection tint.
+
+When Quill learns a rule from the writer's reviews, the idle pill says so once, with Undo and Open Voice.md. A failure pill offers one next step, and ↩ takes it.
+
 ## Review pill
 
-`3 changes  ‹ 1 of 3 ›   Revert all   Keep all`. Shortcuts live in tooltips and the Agent menu, not in keycaps on the pill.
+`3 changes  ‹ 1 of 3 ›   Revert all   Keep all`. Shortcuts live in tooltips and the Co-writer menu, not in keycaps on the pill.
 
 ## Motion
 
