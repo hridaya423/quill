@@ -203,15 +203,16 @@ extension AnyTransition {
 
 struct Listening: View {
     var color: Color
+    @Environment(\.accessibilityReduceMotion) private var still
 
     var body: some View {
-        TimelineView(.animation) { context in
+        TimelineView(.animation(paused: still)) { context in
             let t = context.date.timeIntervalSinceReferenceDate
             HStack(spacing: 3.5) {
                 ForEach(0..<5, id: \.self) { i in
                     Capsule()
                         .fill(color)
-                        .frame(width: 3.5, height: 4 + 10 * max(0, sin(t * 7 - Double(i) * 0.7)))
+                        .frame(width: 3.5, height: still ? 8 : 4 + 10 * max(0, sin(t * 7 - Double(i) * 0.7)))
                 }
             }
             .frame(height: 16)
@@ -264,6 +265,7 @@ struct Stage: View, Animatable {
     var drift: Double
     var glass = Glass()
     var now: Date?
+    var fast = false
     @Environment(\.accessibilityReduceMotion) private var still
 
     nonisolated var animatableData: AnimatablePair<Double, Double> {
@@ -315,7 +317,7 @@ struct Stage: View, Animatable {
     var body: some View {
         Group {
             if let library = Self.library, let mask = Self.mask {
-                TimelineView(.animation(minimumInterval: 1 / 60, paused: still && glass.start == nil)) { context in
+                TimelineView(.animation(minimumInterval: fast ? 1 / 60 : 1 / 12, paused: still && glass.start == nil)) { context in
                     let date = now ?? context.date
                     let t = date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 3600)
                     let frame = glass.at(date)
@@ -479,6 +481,8 @@ struct Film: View {
             .blur(radius: beat >= 7 ? 12 : 0)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Quill. Say a change and watch it happen.")
         .overlay(alignment: .bottomTrailing) {
             Button("Skip intro") { finish() }
                 .buttonStyle(.plain)
@@ -488,8 +492,6 @@ struct Film: View {
                 .padding(28)
         }
         .task { await play() }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Quill. Say a change and watch it happen.")
     }
 
     private var visible: [Token] {
@@ -723,11 +725,11 @@ struct Pitch: View {
             }
             Paper(width: 450) {
                 VStack(alignment: .leading, spacing: 18) {
-                    Text("Write with agents, right in your draft.")
+                    Text("Write with a co-writer, right in your draft.")
                         .font(Brand.display(21, .semibold)).foregroundStyle(Brand.ink)
                         .fixedSize(horizontal: false, vertical: true)
-                    feature("mic.fill", "Say what to change", "Hold a key and talk to your draft. Claude, Codex, or Cursor makes the edit.")
-                    feature("text.cursor", "Edits land in place", "Every change is marked in your text. Keep it or undo it.")
+                    feature("mic.fill", "Say what to change", "Hold a key and talk to your draft. Claude Code, Codex, or Cursor makes the change.")
+                    feature("text.cursor", "Edits land in place", "Every change is marked in your text. Keep it or revert it.")
                     feature("folder.fill", "Your files stay yours", "Plain Markdown in \(place). Quill learns how you write.")
                 }
             }
@@ -791,6 +793,7 @@ struct Draft {
 
 struct Onboarding: View {
     @Bindable var ws: Workspace
+    var chrome: Chrome
     var run: Firstrunner
     var finish: ((sentence: String, source: String)?) -> Void
     @Environment(\.accessibilityReduceMotion) private var still
@@ -807,8 +810,8 @@ struct Onboarding: View {
 
     var body: some View {
         ZStack {
-            Stage(dawn: dawn, drift: drift, glass: glass)
-                .animation(.timingCurve(0.65, 0, 0.35, 1, duration: 1.1), value: run.step)
+            Stage(dawn: dawn, drift: drift, glass: glass, fast: run.step == .overture)
+                .animation(still ? nil : .timingCurve(0.65, 0, 0.35, 1, duration: 1.1), value: run.step)
             if run.step == .overture {
                 Film(run: run, fallback: sample, dawn: $dawn, glass: $glass) { go(.folder) }
                     .transition(.opacity)
@@ -1020,11 +1023,11 @@ struct Onboarding: View {
 
     private var voice: some View {
         let notes = run.census[run.chosen]?.notes ?? 0
-        return heading("This is how you write.", run.reading ? "Reading \(notes.formatted()) notes…" : "Quill read \(notes.formatted()) notes and kept what makes them yours. It sharpens this each time you keep or undo an edit.")
+        return heading("This is how you write.", run.reading ? "Reading \(notes.formatted()) notes…" : "Quill read \(notes.formatted()) notes and kept what makes them yours. It sharpens this each time you keep or revert a change.")
     }
 
     private var talk: some View {
-        let key = Prefs.talkKey
+        let key = chrome.talkKey
         return VStack(alignment: .leading, spacing: 0) {
             heading("Hold \(key.word) and talk.", "Say the change you want. Let go, and your co-writer makes it.")
             Group {
@@ -1085,8 +1088,8 @@ struct Onboarding: View {
                     .fixedSize()
                 }
                 HStack(spacing: 0) {
-                    ForEach([(Mode.guided, "Edits in place"), (Mode.notes, "Margin notes")], id: \.1) { mode, label in
-                        Button { withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) { ws.mode = mode } } label: {
+                    ForEach([(Mode.guided, "Edits"), (Mode.notes, "Notes")], id: \.1) { mode, label in
+                        Button { withAnimation(still ? nil : .spring(response: 0.35, dampingFraction: 0.8)) { ws.mode = mode } } label: {
                             Text(label)
                                 .font(Brand.display(13, .semibold))
                                 .foregroundStyle(ws.mode == mode ? Brand.night : Brand.soft)
@@ -1137,7 +1140,7 @@ struct Onboarding: View {
         .buttonStyle(Press())
         .overlay(alignment: .trailing) {
             if !on, ready != false {
-                Button { withAnimation(.spring(response: 0.3, dampingFraction: 0.75)) { ws.toggle(mate: spec.id) } } label: {
+                Button { withAnimation(still ? nil : .spring(response: 0.3, dampingFraction: 0.75)) { ws.toggle(mate: spec.id) } } label: {
                     Image(systemName: mate ? "checkmark" : "plus")
                         .font(.system(size: 10, weight: .bold))
                         .foregroundStyle(mate ? Brand.night : Brand.soft)
@@ -1206,7 +1209,7 @@ struct Onboarding: View {
 
     private var talkHero: some View {
         VStack(spacing: 48) {
-            Keyboard(key: Prefs.talkKey, down: run.holding, level: run.level)
+            Keyboard(key: chrome.talkKey, down: run.holding, level: run.level)
                 .frame(width: 560)
             HStack(spacing: 12) {
                 if run.holding {
@@ -1214,7 +1217,7 @@ struct Onboarding: View {
                 } else {
                     Image(systemName: run.spoke ? "checkmark" : "mic.fill").font(.system(size: 12, weight: .semibold)).foregroundStyle(Brand.sky)
                 }
-                Text(run.heard.isEmpty ? (run.holding ? "Listening…" : "Hold \(Prefs.talkKey.label) and say a change") : run.heard)
+                Text(run.heard.isEmpty ? (run.holding ? "Listening…" : "Hold \(chrome.talkKey.label) and say a change") : run.heard)
                     .font(Brand.display(16, .medium))
                     .foregroundStyle(run.heard.isEmpty ? Brand.soft : Brand.cloud)
                     .lineLimit(1)
@@ -1310,7 +1313,7 @@ struct Onboarding: View {
         listener.onLevel = { level in Task { @MainActor in run.level = level } }
         monitor = NSEvent.addLocalMonitorForEvents(matching: [.flagsChanged]) { event in
             guard run.step == .talk else { return event }
-            let key = Prefs.talkKey
+            let key = chrome.talkKey
             guard event.keyCode == key.keyCode else { return event }
             let raw = event.modifierFlags.rawValue
             let down: Bool = switch key {

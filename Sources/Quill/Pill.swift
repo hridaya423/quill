@@ -94,7 +94,7 @@ struct Pill: View {
 
     private func coach(_ source: String) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Try it on \(source). Hold \(Prefs.talkKey.label) and say what you'd change, like “make it direct”.")
+            Text("Try it on \(source). Hold \(chrome.talkKey.label) and say what you'd change, like “make it direct”.")
                 .font(.voice(18)).foregroundStyle(Color.ink).lineSpacing(2).fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 10) {
                 Button {
@@ -120,7 +120,7 @@ struct Pill: View {
 
     private var hint: some View {
         HStack(spacing: 16) {
-            HStack(spacing: 6) { Keycap(Prefs.talkKey.label); Text("hold to talk") }
+            HStack(spacing: 6) { Keycap(chrome.talkKey.label); Text("hold to talk") }
             HStack(spacing: 6) { Keycap("⌘K"); Text("type") }
         }
         .font(.system(size: 12))
@@ -162,7 +162,7 @@ struct Pill: View {
         }
         .font(.system(size: 12.5, weight: .medium))
         .fixedSize()
-        .animation(morph, value: index)
+        .animation(reduceMotion ? nil : morph, value: index)
     }
 
     private func listening(_ text: String) -> some View {
@@ -383,7 +383,7 @@ struct Pill: View {
         try? await Task.sleep(for: .seconds(seconds))
         while hovering, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(300)) }
         guard !Task.isCancelled else { return }
-        withAnimation(morph) { ws.phase = .idle }
+        withAnimation(reduceMotion ? nil : morph) { ws.phase = .idle }
     }
 }
 
@@ -434,12 +434,13 @@ struct Keycap: View {
 
 struct Waveform: View {
     var level: Float
+    @Environment(\.accessibilityReduceMotion) private var still
     var body: some View {
-        TimelineView(.animation) { context in
+        TimelineView(.animation(paused: still)) { context in
             let t = context.date.timeIntervalSinceReferenceDate
             HStack(spacing: 2.5) {
                 ForEach(0..<5, id: \.self) { i in
-                    let wobble = 0.55 + 0.45 * sin(t * 9 + Double(i) * 1.3)
+                    let wobble = still ? 1 : 0.55 + 0.45 * sin(t * 9 + Double(i) * 1.3)
                     Capsule()
                         .fill(Color.accentInk)
                         .frame(width: 3, height: 4 + CGFloat(level) * 16 * wobble)
@@ -454,6 +455,7 @@ struct Waveform: View {
 struct Reply: View {
     var text: String
     @State private var open = false
+    @Environment(\.accessibilityReduceMotion) private var still
 
     private var styled: AttributedString {
         (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(text)
@@ -472,7 +474,7 @@ struct Reply: View {
             }
             .frame(width: 480, alignment: .leading)
             if long {
-                Button(open ? "Show less" : "Show all") { withAnimation(morph) { open.toggle() } }
+                Button(open ? "Show less" : "Show all") { withAnimation(still ? nil : morph) { open.toggle() } }
                     .buttonStyle(.plain)
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(Color.soft)

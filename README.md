@@ -26,7 +26,7 @@
 Stop copying your draft into ChatGPT and pasting the answer back. Quill puts the coding agent you already use inside a Markdown editor. Quill signs in through each tool, so the plan you already pay for covers the edits.
 
 - **Edits, not chat.** The co-writer strikes the old words and types the new words into your note. You keep or revert each change.
-- **No new bill.** The agent co-writers need no API key and no new subscription. Quill is free and open source.
+- **No new bill.** Most co-writers sign in through their own tool, so they need no API key and no new subscription. Quill is free and open source.
 - **Many models, one request.** Ask Claude Code and Codex the same thing. Quill stacks both answers in your note, with the name of each author.
 - **Your notes stay plain files.** Quill writes `.md` files in your folder. Quill shows Obsidian callouts, embeds, properties, and math, and draws Mermaid diagrams as you type.
 - **It learns your voice.** Quill keeps your style rules in `Voice.md` and reads them before every edit.
@@ -53,7 +53,7 @@ Quill needs macOS 26 or later. Apple notarized the app, so macOS opens it with n
 The first run plays a short film. Then Quill sets up in four steps:
 
 1. **Pick a folder.** Your notes stay as plain `.md` files, so Obsidian also opens them.
-2. **Let Quill read your notes.** Quill writes what it learns about your style to `Voice.md`.
+2. **Let Quill read your notes.** Quill writes what it learns about your style to `Voice.md`. Clear **Learn my voice** to skip this step.
 3. **Try the talk key.** Hold the right ⌥ key and say a few words.
 4. **Pick a co-writer.** Press + on a second co-writer to ask both.
 
@@ -61,9 +61,9 @@ Quill then opens a practice email. Hold the right ⌥ key and say "make it direc
 
 ## Ask for a change
 
-Hold the right ⌥ key and talk. Release the key to send. If you prefer to type, press ⌘K.
+Hold the right ⌥ key and talk. Release the key to send. If you prefer to type, press ⌘K. To use another key, open **Settings > Shortcuts**.
 
-Select text first, and "this" means the selection. Ask a question, and the co-writer answers without an edit.
+Select text first, and "this" means the selection. Ask a question, and the co-writer answers without a change.
 
 <details>
 <summary>Keyboard shortcuts</summary>
@@ -72,13 +72,21 @@ Select text first, and "this" means the selection. Ask a question, and the co-wr
 |---|---|
 | Hold right ⌥ | Talk |
 | ⌘K | Type a request |
+| ⇧⌘K | Talk without holding a key |
 | ⌘. | Stop the co-writer |
+| ⌃⌘1 | Answer with edits |
+| ⌃⌘2 | Answer with notes instead of edits |
 | ⌘↩︎ | Keep the change |
 | ⌘⌫ | Revert the change |
 | ⇧⌘↩︎ | Keep all changes |
+| ⇧⌘⌫ | Revert all changes |
 | ⌘] | Go to the next change |
-| ⌘Z | Undo the whole request |
-| ⌃⌘2 | Get margin notes instead of edits |
+| ⌘[ | Go to the previous change |
+| ⌘Z | Take back the whole request |
+| ⌘P | Find a note |
+| ⌘F | Find in the note |
+| ⌘N | New note |
+| ⌘, | Settings |
 
 </details>
 
@@ -94,7 +102,7 @@ Write an outline with blank bullets and labels such as `Pros:` and `Cons:`. Say 
 
 ## Ask more than one model
 
-Open the co-writer menu and choose **Also Ask**. Every co-writer you add answers the same request. Quill stacks the answers in your note, and each change shows the name of its author.
+Click the co-writer badge at the foot of the sidebar and choose **Also Ask**, or turn on more co-writers under **Also ask** in **Settings > Co-writers**. Every co-writer you add answers the same request. Quill stacks the answers in your note, and each change shows the name of its author.
 
 ## Co-writers
 
@@ -114,7 +122,7 @@ Quill uses the sign-in of each tool, so your current plan pays for the edits.
 | Antigravity | Quill downloads it |
 | Devin | Quill downloads it. Run `devin auth login`. |
 | Pi | Run `npm install -g @mariozechner/pi-coding-agent` |
-| fx | Run `fx login` |
+| fx | Install fx, then run `fx login` |
 | Your API | Enter an OpenAI-compatible or Anthropic URL and key in Settings |
 
 </details>

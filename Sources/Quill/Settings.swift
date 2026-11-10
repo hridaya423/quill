@@ -2,6 +2,13 @@ import AppKit
 import SwiftUI
 import QuillCore
 
+enum Face: String, CaseIterable, Identifiable {
+    case sans, serif
+
+    var id: String { rawValue }
+    var title: String { rawValue.capitalized }
+}
+
 enum Pane: String, CaseIterable {
     case general, cowriters, voice, shortcuts
 
@@ -60,7 +67,7 @@ struct PaneView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 26) {
             switch pane {
-            case .general: GeneralPane(ws: ws)
+            case .general: GeneralPane(ws: ws, chrome: chrome)
             case .cowriters: CowritersPane(ws: ws)
             case .voice: VoicePane(ws: ws)
             case .shortcuts: ShortcutsPane(chrome: chrome)
@@ -131,6 +138,7 @@ struct Hairline: View {
 
 struct GeneralPane: View {
     @Bindable var ws: Workspace
+    @Bindable var chrome: Chrome
 
     var body: some View {
         Block(title: "Notes folder", note: "Quill keeps plain Markdown files here. Co-writers only ever edit a copy.") {
@@ -159,13 +167,21 @@ struct GeneralPane: View {
         }
         Block(title: "When you ask") {
             HStack(spacing: 12) {
-                Choice(on: ws.mode == .guided, title: "Guided edits", detail: "Changes land in the text. You keep or revert each one.") {
+                Choice(on: ws.mode == .guided, title: "Edits", detail: "Changes land in the text. You keep or revert each one.") {
                     GuidedSample()
                 } pick: { ws.mode = .guided }
-                Choice(on: ws.mode == .notes, title: "Margin notes", detail: "Notes beside the text. You apply the ones you like.") {
+                Choice(on: ws.mode == .notes, title: "Notes", detail: "Notes beside the text. You apply the ones you like.") {
                     NotesSample()
                 } pick: { ws.mode = .notes }
             }
+        }
+        Block(title: "Editor typeface") {
+            Picker("", selection: $chrome.face) {
+                ForEach(Face.allCases) { f in Text(f.title).tag(f) }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .fixedSize()
         }
     }
 }
@@ -473,19 +489,41 @@ struct VoicePane: View {
     }
 }
 
+struct Shortcut {
+    var title: String
+    var key: String
+    var mods: NSEvent.ModifierFlags = .command
+    var group: String
+
+    var keys: String {
+        [(NSEvent.ModifierFlags.control, "⌃"), (.option, "⌥"), (.shift, "⇧"), (.command, "⌘")].filter { mods.contains($0.0) }.map(\.1).joined()
+            + (["\r": "↩", "\u{8}": "⌫"][key] ?? key.uppercased())
+    }
+
+    static let ask = Shortcut(title: "Ask", key: "k", group: "Asking")
+    static let talk = Shortcut(title: "Talk without holding", key: "k", mods: [.command, .shift], group: "Asking")
+    static let stop = Shortcut(title: "Stop", key: ".", group: "Asking")
+    static let edits = Shortcut(title: "Answer with edits", key: "1", mods: [.command, .control], group: "Asking")
+    static let notes = Shortcut(title: "Answer with notes", key: "2", mods: [.command, .control], group: "Asking")
+    static let keep = Shortcut(title: "Keep change", key: "\r", group: "Reviewing")
+    static let revert = Shortcut(title: "Revert change", key: "\u{8}", group: "Reviewing")
+    static let keepAll = Shortcut(title: "Keep all", key: "\r", mods: [.command, .shift], group: "Reviewing")
+    static let revertAll = Shortcut(title: "Revert all", key: "\u{8}", mods: [.command, .shift], group: "Reviewing")
+    static let next = Shortcut(title: "Next change", key: "]", group: "Reviewing")
+    static let previous = Shortcut(title: "Previous change", key: "[", group: "Reviewing")
+    static let undo = Shortcut(title: "Take back a request", key: "z", group: "Reviewing")
+    static let quickOpen = Shortcut(title: "Find a note", key: "p", group: "Notes")
+    static let find = Shortcut(title: "Find in note", key: "f", group: "Notes")
+    static let newNote = Shortcut(title: "New note", key: "n", group: "Notes")
+    static let settings = Shortcut(title: "Settings", key: ",", group: "Notes")
+
+    static let all = [ask, talk, stop, edits, notes, keep, revert, keepAll, revertAll, next, previous, undo, quickOpen, find, newNote, settings]
+
+    static func group(_ name: String) -> [Shortcut] { all.filter { $0.group == name } }
+}
+
 struct ShortcutsPane: View {
     @Bindable var chrome: Chrome
-
-    private static let groups: [(String, [(String, String)])] = [
-        ("Asking", [("Ask", "⌘K"), ("Talk without holding", "⇧⌘K"), ("Stop", "⌘.")]),
-        ("Reviewing", [
-            ("Keep change", "⌘↩"), ("Revert change", "⌘⌫"),
-            ("Keep all", "⇧⌘↩"), ("Revert all", "⇧⌘⌫"),
-            ("Next change", "⌘]"), ("Previous change", "⌘["),
-            ("Take back a request", "⌘Z"),
-        ]),
-        ("Notes", [("Find a note", "⌘P"), ("New note", "⌘N"), ("Settings", "⌘,")]),
-    ]
 
     var body: some View {
         Block(title: "Hold to talk", note: "Hold the key, speak, and let go to send.") {
@@ -497,22 +535,22 @@ struct ShortcutsPane: View {
         }
         HStack(alignment: .top, spacing: 16) {
             VStack(alignment: .leading, spacing: 22) {
-                list(Self.groups[0])
-                list(Self.groups[2])
+                list("Asking")
+                list("Notes")
             }
-            list(Self.groups[1])
+            list("Reviewing")
         }
     }
 
-    private func list(_ group: (String, [(String, String)])) -> some View {
-        Block(title: group.0) {
+    private func list(_ group: String) -> some View {
+        Block(title: group) {
             Card {
-                ForEach(Array(group.1.enumerated()), id: \.offset) { i, item in
+                ForEach(Array(Shortcut.group(group).enumerated()), id: \.offset) { i, item in
                     if i > 0 { Hairline() }
                     HStack {
-                        Text(item.0).font(.system(size: 12.5)).foregroundStyle(Color.ink)
+                        Text(item.title).font(.system(size: 12.5)).foregroundStyle(Color.ink)
                         Spacer(minLength: 8)
-                        Keys(item.1)
+                        Keys(item.keys)
                     }
                     .padding(.horizontal, 12)
                     .frame(height: 34)

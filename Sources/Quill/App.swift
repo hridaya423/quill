@@ -20,6 +20,9 @@ final class Chrome {
     var talkKey = Prefs.talkKey {
         didSet { Prefs.talkKey = talkKey }
     }
+    var face = Prefs.face {
+        didSet { Prefs.face = face }
+    }
 
     func remember(_ words: String) {
         history.removeAll { $0 == words }
@@ -180,7 +183,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         ## Try it
 
-        Here is a pitch with a weak opening. Hold the **\(Prefs.talkKey.label)** key, say *"make the first sentence confident and short"*, then let go.
+        Here is a pitch with a weak opening. Hold the **\(Prefs.talkKey.label)** key, say *"make the first sentence confident and short"*, then let go. You can pick another key in Settings, under Shortcuts.
 
         > We are basically trying to kind of build a tool that maybe helps people write better, in a way.
 
@@ -197,7 +200,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         try? welcome.write(to: vault.appending(path: "Welcome.md"), atomically: true, encoding: .utf8)
     }
 
-    private func menu() -> NSMenu {
+    func menu() -> NSMenu {
         let bar = NSMenu()
         func item(_ title: String, _ action: Selector?, _ key: String = "", _ mods: NSEvent.ModifierFlags = .command, target: AnyObject? = nil, tag: Int = 0) -> NSMenuItem {
             let i = NSMenuItem(title: title, action: action, keyEquivalent: key)
@@ -205,6 +208,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             i.target = target
             i.tag = tag
             return i
+        }
+        func item(_ title: String, _ action: Selector?, _ s: Shortcut, target: AnyObject? = nil) -> NSMenuItem {
+            item(title, action, s.key, s.mods, target: target)
         }
         func add(_ title: String, _ items: [NSMenuItem]) -> NSMenu {
             let m = NSMenu(title: title)
@@ -214,9 +220,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             bar.addItem(top)
             return m
         }
-        func find(_ title: String, _ key: String, _ mods: NSEvent.ModifierFlags, _ action: NSFindPanelAction) -> NSMenuItem {
-            item(title, #selector(NSTextView.performFindPanelAction(_:)), key, mods, tag: Int(action.rawValue))
-        }
 
         let services = NSMenu()
         NSApp.servicesMenu = services
@@ -225,7 +228,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         _ = add("Quill", [
             item("About Quill", #selector(NSApplication.orderFrontStandardAboutPanel(_:))),
             .separator(),
-            item("Settings…", #selector(openSettings), ",", target: self),
+            item("Settings…", #selector(openSettings), .settings, target: self),
             item("Install Command Line Tool…", #selector(installTool), target: self),
             .separator(),
             servicesItem,
@@ -237,12 +240,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             item("Quit Quill", #selector(NSApplication.terminate(_:)), "q"),
         ])
         _ = add("File", [
-            item("New Note", #selector(newNote), "n", target: self),
+            item("New Note", #selector(newNote), .newNote, target: self),
             item("New Note in Folder…", #selector(newNoteInFolder), "n", [.command, .option], target: self),
             .separator(),
             item("Open…", #selector(openFolder), "o", target: self),
             recent(),
-            item("Quick Open…", #selector(quickOpen), "p", target: self),
+            item("Quick Open…", #selector(quickOpen), .quickOpen, target: self),
             .separator(),
             item("Save", #selector(save), "s", target: self),
             item("Rename…", #selector(rename), "", target: self),
@@ -254,12 +257,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ])
         let findMenu = NSMenu(title: "Find")
         [
-            find("Find…", "f", .command, .showFindPanel),
-            find("Find and Replace…", "f", [.command, .option], .init(rawValue: 12)!),
-            find("Find Next", "g", .command, .next),
-            find("Find Previous", "g", [.command, .shift], .previous),
-            find("Use Selection for Find", "e", .command, .setFindString),
-            item("Jump to Selection", #selector(NSResponder.centerSelectionInVisibleArea(_:)), "j"),
+            item("Find…", #selector(EditorController.findInNote(_:)), .find),
+            item("Find Next", #selector(EditorController.findNextInNote(_:)), "g"),
+            item("Find Previous", #selector(EditorController.findPreviousInNote(_:)), "g", [.command, .shift]),
+            item("Jump to Selection", #selector(EditorController.revealSelection(_:)), "j"),
         ].forEach(findMenu.addItem)
         let spelling = NSMenu(title: "Spelling and Grammar")
         [
@@ -273,7 +274,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let findItem = item("Find", nil)
         findItem.submenu = findMenu
         _ = add("Edit", [
-            item("Undo", Selector(("undo:")), "z"),
+            item("Undo", Selector(("undo:")), .undo),
             item("Redo", Selector(("redo:")), "z", [.command, .shift]),
             .separator(),
             item("Cut", #selector(NSText.cut(_:)), "x"),
@@ -297,37 +298,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             item("Heading 3", #selector(Page.heading(_:)), "3", tag: 3),
             item("Body Text", #selector(Page.heading(_:)), tag: 0),
         ])
-        let agents = NSMenu(title: "Co-writer")
+        let agents = NSMenu(title: "Choose Co-writer")
         for (i, spec) in AgentSpec.all.enumerated() {
             if spec.api, i > 0, !AgentSpec.all[i - 1].api { agents.addItem(.separator()) }
-            let row = item(spec.name, #selector(chooseAgent(_:)), target: self, tag: i)
-            row.image = Mark.image(spec, dark: NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua)
-            agents.addItem(row)
+            agents.addItem(item(spec.name, #selector(chooseAgent(_:)), target: self, tag: i))
         }
         agents.addItem(.separator())
         agents.addItem(item("Co-writer Settings…", #selector(moreModels), target: self))
-        let agentsItem = item("Co-writer", nil)
+        let agentsItem = item("Choose Co-writer", nil)
         agentsItem.submenu = agents
         let models = NSMenu(title: "Model")
         models.delegate = self
         let modelsItem = item("Model", nil)
         modelsItem.submenu = models
         let hold = item("Hold to Talk", #selector(holdHint), target: self)
-        _ = add("Agent", [
-            item("Ask…", #selector(ask), "k", target: self),
-            item("Talk", #selector(toggleTalk), "k", [.command, .shift], target: self),
+        _ = add("Co-writer", [
+            item("Ask…", #selector(ask), .ask, target: self),
+            item("Talk", #selector(toggleTalk), .talk, target: self),
             hold,
-            item("Stop", #selector(stop), ".", target: self),
+            item("Stop", #selector(stop), .stop, target: self),
             .separator(),
-            item("Keep Change", #selector(keepChange), "\r", target: self),
-            item("Revert Change", #selector(revertChange), "\u{8}", target: self),
-            item("Keep All Changes", #selector(keepAll), "\r", [.command, .shift], target: self),
-            item("Revert All Changes", #selector(revertAll), "\u{8}", [.command, .shift], target: self),
-            item("Next Change", #selector(nextChange), "]", target: self),
-            item("Previous Change", #selector(previousChange), "[", target: self),
+            item("Keep Change", #selector(keepChange), .keep, target: self),
+            item("Revert Change", #selector(revertChange), .revert, target: self),
+            item("Keep All Changes", #selector(keepAll), .keepAll, target: self),
+            item("Revert All Changes", #selector(revertAll), .revertAll, target: self),
+            item("Next Change", #selector(nextChange), .next, target: self),
+            item("Previous Change", #selector(previousChange), .previous, target: self),
             .separator(),
-            item("Guided Edits", #selector(guided), "1", [.command, .control], target: self),
-            item("Margin Notes", #selector(notesMode), "2", [.command, .control], target: self),
+            .sectionHeader(title: "Answer With"),
+            item("Edits", #selector(guided), .edits, target: self),
+            item("Notes", #selector(notesMode), .notes, target: self),
             .separator(),
             agentsItem,
             modelsItem,
@@ -468,7 +468,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Prefs.onboardStarted = Date.now.timeIntervalSince1970
         Ledger.event("onboarding-started")
         let run = Firstrunner(current: ws.vault)
-        let host = NSHostingView(rootView: Onboarding(ws: ws, run: run) { [weak self, weak desk] picked in
+        let host = NSHostingView(rootView: Onboarding(ws: ws, chrome: editor.chrome, run: run) { [weak self, weak desk] picked in
             if let desk { self?.landed(picked, in: desk) }
         })
         host.sizingOptions = []
@@ -557,9 +557,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if !w.setFrameUsingName("Settings") { w.center() }
             settings = w
             self.tabs = tabs
+            Self.follow(home) { [weak self] in self?.desks ?? [] }
         }
         if let pane { tabs?.show(pane) }
         settings?.makeKeyAndOrderFront(nil)
+    }
+
+    static func follow(_ source: Desk, _ all: @escaping @MainActor @Sendable () -> [Desk]) {
+        withObservationTracking {
+            _ = (source.ws.agentID, source.ws.mode, source.ws.crew, source.editor.chrome.talkKey, source.editor.chrome.face)
+        } onChange: { [weak source] in
+            Task { @MainActor in
+                guard let source else { return }
+                spread(source, to: all())
+                follow(source, all)
+            }
+        }
+    }
+
+    static func spread(_ source: Desk, to all: [Desk]) {
+        let ws = source.ws, chrome = source.editor.chrome
+        for d in all where d !== source {
+            d.ws.agentID = ws.agentID
+            if d.ws.mode != ws.mode { d.ws.mode = ws.mode }
+            for id in Set(d.ws.crew).symmetricDifference(ws.crew) { d.ws.toggle(mate: id) }
+            if d.editor.chrome.talkKey != chrome.talkKey { d.editor.chrome.talkKey = chrome.talkKey }
+            if d.editor.chrome.face != chrome.face { d.editor.chrome.face = chrome.face }
+        }
     }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
@@ -570,6 +594,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case #selector(chooseAgent(_:)):
             let spec = AgentSpec.all[item.tag]
             item.state = ws.agentID == spec.id ? .on : .off
+            item.image = Mark.image(spec, dark: NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua)
         case #selector(stop):
             if case .idle = ws.phase { return ws.listener.isListening }
         case #selector(ask), #selector(toggleTalk), #selector(rename), #selector(trash), #selector(save):
@@ -822,6 +847,7 @@ final class EditorController: NSViewController {
             self?.count()
         }
         if Prefs.zoom > 0 { text.pageZoom = Prefs.zoom }
+        restyle()
         observe()
         listen()
     }
@@ -841,6 +867,23 @@ final class EditorController: NSViewController {
         }
         tally = work
         DispatchQueue.main.asyncAfter(deadline: .now() + (chrome.words == 0 ? 0 : 0.2), execute: work)
+    }
+
+    private func restyle() {
+        let face = withObservationTracking { chrome.face } onChange: { [weak self] in
+            Task { @MainActor in self?.restyle() }
+        }
+        text.face(face.rawValue)
+    }
+
+    @objc func findInNote(_ sender: Any?) { press("f") }
+    @objc func findNextInNote(_ sender: Any?) { press("g") }
+    @objc func findPreviousInNote(_ sender: Any?) { press("g", shift: true) }
+    @objc func revealSelection(_ sender: Any?) { text.reveal(text.selectedRange()) }
+
+    private func press(_ key: String, shift: Bool = false) {
+        let code = key.uppercased().unicodeScalars.first!.value
+        text.call("quill.view.contentDOM.dispatchEvent(new KeyboardEvent('keydown', {key: '\(shift ? key.uppercased() : key)', keyCode: \(code), metaKey: true, shiftKey: \(shift), bubbles: true, cancelable: true}))")
     }
 
     @objc func zoomIn(_ sender: Any?) { zoom(text.pageZoom * 1.1) }
@@ -1387,6 +1430,7 @@ struct AgentBadge: View {
     @Bindable var ws: Workspace
     var settings: (Pane?) -> Void
     @State private var hovering = false
+    @Environment(\.colorScheme) private var scheme
 
     private var state: (Color, String?) {
         switch ws.phase {
@@ -1423,8 +1467,8 @@ struct AgentBadge: View {
             }
             Divider()
             Picker("Answer with", selection: $ws.mode) {
-                Text("Guided Edits").tag(Mode.guided)
-                Text("Margin Notes").tag(Mode.notes)
+                Text("Edits").tag(Mode.guided)
+                Text("Notes").tag(Mode.notes)
             }
             .pickerStyle(.inline)
             Divider()
@@ -1434,7 +1478,7 @@ struct AgentBadge: View {
                         Label {
                             Text(spec.name)
                         } icon: {
-                            if let image = Mark.image(spec, dark: false) { Image(nsImage: image) }
+                            if let image = Mark.image(spec, dark: scheme == .dark) { Image(nsImage: image) }
                         }
                         .tag(spec.id)
                     }
@@ -1448,7 +1492,7 @@ struct AgentBadge: View {
                         Label {
                             Text(spec.name)
                         } icon: {
-                            if let image = Mark.image(spec, dark: false) { Image(nsImage: image) }
+                            if let image = Mark.image(spec, dark: scheme == .dark) { Image(nsImage: image) }
                         }
                     }
                     .disabled(ws.available(spec) == false)

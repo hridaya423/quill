@@ -130,6 +130,10 @@ struct Snapshots {
                 let r = editor.text.buffer.range(of: "What to cut")
                 editor.text.setSelectedRange(NSRange(location: r.location + 3, length: 0))
                 await shot("type")
+                editor.chrome.face = .serif
+                try? await Task.sleep(for: .milliseconds(200))
+                await shot("type-serif")
+                editor.chrome.face = .sans
                 _ = try? await editor.text.evaluateJavaScript("quill.view.scrollDOM.scrollTop = 1e6")
                 await shot("type-end")
                 _ = try? await editor.text.evaluateJavaScript("quill.view.scrollDOM.scrollTop = 0; const s = document.createElement('style'); s.id = 'open'; s.textContent = '.cm-rail .cm-rail-card { opacity: 1; transform: none } .cm-rail .cm-rail-tick { opacity: .35 }'; document.head.appendChild(s)")
@@ -300,7 +304,7 @@ struct Snapshots {
             ]
             run.chosen = run.places[1].url
             run.sentence = (text: "I think the second draft is basically better, but the ending maybe still needs a kind of sharper turn.", source: "Essay notes")
-            let host = NSHostingView(rootView: Onboarding(ws: ws, run: run) { _ in }.background(Brand.night))
+            let host = NSHostingView(rootView: Onboarding(ws: ws, chrome: Quill.Chrome(), run: run) { _ in }.background(Brand.night))
             host.sizingOptions = []
             let w = Self.window(NSSize(width: 1240, height: 820), dark: dark)
             w.contentView = host
