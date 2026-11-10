@@ -4,6 +4,18 @@
 - A full read of the app, the editor, the website, the scripts, and the docs. Findings, plans, and what was left for review are in `plans/README.md`. A UI direction is in `plans/ux-vision.md`.
 - Baseline at `983379e`: `scripts/test.sh` passes 74 app and 64 core tests with a fresh build folder. An old `.build` fails with a missing `metal` path after a Metal toolchain update; `scripts/test.sh --scratch-path <new folder>` or deleting `.build` clears it.
 
+## Waves 101 to 105 (2026-11-10, done)
+- 101 co-writer engine, 102 editor page, 103 app shell and language, and 104 site and release tooling merged into `advisor/integration` in that order. Every merge resolved automatically; `Prefs.swift` keeps both `learn` and `face`.
+- Find menu calls `Page.find` directly. Find and Replace (⌥⌘F) and Use Selection for Find (⌘E) are back, and both are in the shortcut table, Settings, and the README. ShellTests checks every Find item is enabled and that both restored items act on the page.
+- Errors name the co-writer ("Claude Code stopped. Check that it's installed and signed in.") or say "Your co-writer". PeerTests/aCoWriterThatDiesSaysItsName.
+- Review is one motion. When a request ends with changes pending, the first change takes focus, unless the writer typed or moved the caret during the request. After a request's last change is decided, the pill says "5 kept, 1 reverted" once and leaves. LoopTests: six changes take six keeps; the summary text; typing keeps the caret. Each failed with its part of the fix removed.
+- `scripts/test.sh` uses a defaults suite per run, `app.quill.test.<pid>`, and deletes it and its plist on exit.
+- The Anthropic request URL test stubs `URLSession.shared`. It failed with the note text used as the base URL.
+- The Welcome note says "your talk key", as the microphone prompt does.
+- Onboarding backdrop: offscreen window snapshots were grey on `d383a82` too. The window capture does not draw the Metal stage. `stage-*.png` renders it through ImageRenderer. No regression.
+- Evidence: full suite passed twice in a row, 128 app and 58 core tests. Editor rebuild leaves the tree clean. Palette, brand check, `astro check`, and the site build pass. Every light snapshot and a dark sample were inspected; the find, review-card, notes, search, and flagged states were fixed and re-rendered.
+- Open: under load averages of 25 to 40, three full runs timed out many page tests at `Harness.swift:40`. A control run of the merge commit passed under the same load. Runs that skipped either group of new tests passed, and the full suite passed at lower load. Cause not found.
+
 ## README for reach (2026-11-04, done)
 - New hook line, a real demo GIF (`.github/assets/demo.gif`, Claude Code on Opus 5.5 via ⌘K "make it direct", wait at 4×), five highlights, co-writer logo strip (`coworkers-{light,dark}.svg`, built from `Sources/Quill/Brand` marks), website and getting-started links, v0.2 features (folder windows, Obsidian syntax, Mermaid), shortcut and co-writer tables folded into `<details>`.
 - Repo description and topics updated (added obsidian, cursor, ai-writing; removed writing-tool, acp, swiftui). Social preview was already custom.
