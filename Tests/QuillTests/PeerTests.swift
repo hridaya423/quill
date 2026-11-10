@@ -243,3 +243,44 @@ final class Silent: URLProtocol, @unchecked Sendable {
     #expect(threw)
     #expect(Silent.stopped)
 }
+
+final class Recorder: URLProtocol, @unchecked Sendable {
+    nonisolated(unsafe) static var url: URL?
+    nonisolated(unsafe) static var body = ""
+
+    override class func canInit(with request: URLRequest) -> Bool { request.url?.host == "anthropic.quill.test" }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+
+    override func startLoading() {
+        Self.url = request.url
+        if let stream = request.httpBodyStream {
+            stream.open()
+            var data = Data()
+            var chunk = [UInt8](repeating: 0, count: 4096)
+            while case let n = stream.read(&chunk, maxLength: chunk.count), n > 0 { data.append(chunk, count: n) }
+            stream.close()
+            Self.body = String(decoding: data, as: UTF8.self)
+        }
+        let denied = HTTPURLResponse(url: request.url!, statusCode: 401, httpVersion: "HTTP/1.1", headerFields: nil)!
+        client?.urlProtocol(self, didReceive: denied, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data("{}".utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+}
+
+@MainActor
+@Test(.timeLimit(.minutes(1))) func anAnthropicRequestGoesToTheEndpointWithTheNoteInTheBody() async throws {
+    URLProtocol.registerClass(Recorder.self)
+    defer { URLProtocol.unregisterClass(Recorder.self) }
+    let keyless = Keychain.apiKey == nil
+    if keyless { setenv("QUILL_API_KEY", "test", 1) }
+    defer { if keyless { unsetenv("QUILL_API_KEY") } }
+    let note = "lanterns"
+    let agent = AnthropicAgent(base: "https://anthropic.quill.test/v1", model: "claude-haiku-5-5")
+    await #expect(throws: AgentError.self) {
+        try await agent.send("Edit this note: \(note)", file: nil, base: note, links: []) { _ in }
+    }
+    #expect(Recorder.url?.absoluteString == "https://anthropic.quill.test/v1/messages")
+    #expect(Recorder.body.contains("Edit this note: lanterns"))
+}
