@@ -183,7 +183,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         ## Try it
 
-        Here is a pitch with a weak opening. Hold the **\(Prefs.talkKey.label)** key, say *"make the first sentence confident and short"*, then let go. You can pick another key in Settings, under Shortcuts.
+        Here is a pitch with a weak opening. Hold **\(Prefs.talkKey.label)**, your talk key, say *"make the first sentence confident and short"*, then let go. You can choose another talk key in Settings, under Shortcuts.
 
         > We are basically trying to kind of build a tool that maybe helps people write better, in a way.
 
