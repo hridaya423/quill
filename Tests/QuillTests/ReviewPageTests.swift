@@ -277,6 +277,7 @@ struct EditorSnapshots {
                 try #require(hedge.location != NSNotFound)
                 editor.text.play([Change(range: hedge, text: "We are building a tool that helps people write better.")], as: .agent(turn: 1, flags: [], by: "Codex"), turn: 1)
                 await editor.text.settled()
+                try await until(8) { !editor.text.isPlaying }
                 editor.text.setSelectedRange(NSRange(location: hedge.location + 4, length: 0))
                 try await Task.sleep(for: .milliseconds(200))
                 try? await still(editor.text)
@@ -287,7 +288,7 @@ struct EditorSnapshots {
                     editor.text.find(.show)
                     try await Task.sleep(for: .milliseconds(200))
                     _ = try? await editor.text.evaluateJavaScript("const i = document.querySelector('.cm-search [name=search]'); i.value = 'tool'; i.dispatchEvent(new Event('input', { bubbles: true })); i.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true }))")
-                    try await Task.sleep(for: .milliseconds(200))
+                    try await Task.sleep(for: .milliseconds(450))
                     await Snapshots.render(w.contentView!, "find", dark: dark)
                     editor.text.find(.replace)
                     try await Task.sleep(for: .milliseconds(200))

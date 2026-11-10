@@ -210,6 +210,7 @@ struct Snapshots {
                 editor.chrome.commanding = false
                 ws.crew = []
                 ws.revert()
+                ws.phase = .idle
                 try? await Task.sleep(for: .milliseconds(200))
                 let again2 = editor.text.buffer.range(of: "kind of build")
                 editor.text.play([Change(range: again2, text: "build — not just a tool")], as: .agent(turn: 2, flags: ["Em dash: “—”", "Negative parallelism: “not just”"]), turn: 2)
@@ -217,6 +218,7 @@ struct Snapshots {
                 editor.text.setSelectedRange(NSRange(location: again2.location + 2, length: 0))
                 await shot("review-flagged")
                 ws.revert()
+                ws.phase = .idle
                 editor.text.setSelectedRange(NSRange(location: 0, length: 0))
             }
             ws.transcript[ws.current!] = [
