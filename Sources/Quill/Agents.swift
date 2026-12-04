@@ -8,6 +8,7 @@ enum AgentEvent {
     case notes(String)
     case focus(String)
     case read(String)
+    case proposedFile(relativePath: String, content: String)
 }
 
 enum Recovery: Equatable {
@@ -34,8 +35,19 @@ protocol Agent: AnyObject {
     func prepare(cwd: URL, readable: [URL]) async throws
     func choose(model: String) async throws
     func send(_ prompt: String, file: URL?, base: String, links: [URL], events: @escaping @MainActor (AgentEvent) -> Void) async throws
+    func send(_ prompt: String, file: URL?, base: String, links: [URL], effort: Effort, allowNewFiles: Bool, events: @escaping @MainActor (AgentEvent) -> Void) async throws
     func cancel()
     func shutdown()
+}
+
+extension Agent {
+    func send(_ prompt: String, file: URL?, base: String, links: [URL], effort: Effort, allowNewFiles: Bool, events: @escaping @MainActor (AgentEvent) -> Void) async throws {
+        try await send(prompt, file: file, base: base, links: links, events: events)
+    }
+
+    func send(_ prompt: String, file: URL?, base: String, links: [URL], effort: Effort, events: @escaping @MainActor (AgentEvent) -> Void) async throws {
+        try await send(prompt, file: file, base: base, links: links, effort: effort, allowNewFiles: false, events: events)
+    }
 }
 
 struct AgentSpec: Identifiable, Hashable {
@@ -298,7 +310,29 @@ func same(_ path: String, _ file: URL) -> Bool {
     URL(fileURLWithPath: path).standardizedFileURL.resolvingSymlinksInPath().path == file.standardizedFileURL.resolvingSymlinksInPath().path
 }
 
-func permits(kind: String, paths: [String], file: URL?, readable: [URL], url: String? = nil, hosts: Set<String> = []) -> Bool {
+func staged(_ path: String, beside file: URL) -> URL? {
+    let fm = FileManager.default
+    let real = { (p: String) -> String? in
+        guard let resolved = realpath(p, nil) else { return nil }
+        defer { free(resolved) }
+        return String(cString: resolved)
+    }
+    guard path.hasPrefix("/"), !path.split(separator: "/").contains(".."), let room = real(file.deletingLastPathComponent().path) else { return nil }
+    var ancestor = URL(fileURLWithPath: path)
+    var missing: [String] = []
+    while real(ancestor.path) == nil {
+        guard ancestor.path != "/", (try? fm.attributesOfItem(atPath: ancestor.path)) == nil else { return nil }
+        missing.insert(ancestor.lastPathComponent, at: 0)
+        ancestor.deleteLastPathComponent()
+    }
+    guard let base = real(ancestor.path) else { return nil }
+    let target = ([base] + missing).joined(separator: "/")
+    guard target.hasPrefix(room + "/") else { return nil }
+    let relative = String(target.dropFirst(room.count + 1))
+    return safeRelativeMarkdownPath(relative) == relative ? URL(fileURLWithPath: target) : nil
+}
+
+func permits(kind: String, paths: [String], file: URL?, readable: [URL], url: String? = nil, hosts: Set<String> = [], allowNewFiles: Bool = false) -> Bool {
     switch kind {
     case "think":
         return true
@@ -309,7 +343,7 @@ func permits(kind: String, paths: [String], file: URL?, readable: [URL], url: St
         return paths.allSatisfy { p in (file.map { same(p, $0) } ?? false) || readable.contains { inside(p, $0) } || browsable(p) }
     case "edit":
         guard let file else { return false }
-        return !paths.isEmpty && paths.allSatisfy { same($0, file) }
+        return !paths.isEmpty && paths.allSatisfy { same($0, file) || (allowNewFiles && staged($0, beside: file) != nil) }
     default:
         return false
     }
@@ -341,15 +375,19 @@ final class ACPAgent: Agent {
     private var starting: Task<Void, Error>?
     private var live: Turn?
     private var prompting: Task<Message, Error>?
+    private var efforts: Set<String> = []
+    private var currentEffort: String?
 
     private final class Turn {
         let file: URL?
         let hosts: Set<String>
+        let allowNewFiles: Bool
         let events: @MainActor (AgentEvent) -> Void
 
-        init(file: URL?, hosts: Set<String>, events: @escaping @MainActor (AgentEvent) -> Void) {
+        init(file: URL?, hosts: Set<String>, allowNewFiles: Bool, events: @escaping @MainActor (AgentEvent) -> Void) {
             self.file = file
             self.hosts = hosts
+            self.allowNewFiles = allowNewFiles
             self.events = events
         }
     }
@@ -388,16 +426,21 @@ final class ACPAgent: Agent {
         let created = try await rpc.request("session/new", ["cwd": cwd.path, "mcpServers": []])
         guard let id = created["sessionId"] as? String else { throw AgentError(message: "\(name) didn't open a session.") }
         session = id
+        efforts = []
+        currentEffort = nil
         adopt(created["configOptions"])
         if let preferred, model?.id != preferred, models.contains(where: { $0.id == preferred }) {
             try? await set("model", preferred)
         }
-        if choices(from: created["configOptions"], id: "effort").options.contains(where: { $0.id == "low" }) {
-            try? await set("effort", "low")
-        }
+        await tune(.low)
     }
 
     private func adopt(_ configOptions: Any?) {
+        if configOptions is [[String: Any]] {
+            let effort = choices(from: configOptions, id: "effort")
+            efforts = Set(effort.options.map(\.id))
+            currentEffort = effort.current
+        }
         let found = choices(from: configOptions, id: "model")
         guard !found.options.isEmpty else { return }
         models = found.options
@@ -410,12 +453,22 @@ final class ACPAgent: Agent {
         adopt(result["configOptions"])
     }
 
+    private func tune(_ effort: Effort) async {
+        let value = effort.rawValue
+        guard efforts.contains(value), currentEffort != value, (try? await set("effort", value)) != nil else { return }
+        currentEffort = value
+    }
+
     func choose(model value: String) async throws {
         preferred = value
         try await set("model", value)
     }
 
     func send(_ prompt: String, file: URL?, base: String, links: [URL], events: @escaping @MainActor (AgentEvent) -> Void) async throws {
+        try await send(prompt, file: file, base: base, links: links, effort: .low, allowNewFiles: false, events: events)
+    }
+
+    func send(_ prompt: String, file: URL?, base: String, links: [URL], effort: Effort, allowNewFiles: Bool, events: @escaping @MainActor (AgentEvent) -> Void) async throws {
         if let previous = prompting {
             let stuck = Task { [weak self] in
                 try await Task.sleep(for: .seconds(3))
@@ -427,14 +480,15 @@ final class ACPAgent: Agent {
         guard let cwd else { throw AgentError(message: "\(name) isn't ready yet.") }
         try await prepare(cwd: cwd, readable: readable)
         guard let session, let rpc else { throw AgentError(message: "\(name) isn't ready yet.") }
-        let turn = Turn(file: file, hosts: Set(links.compactMap(Links.site)), events: events)
+        let turn = Turn(file: file, hosts: Set(links.compactMap(Links.site)), allowNewFiles: allowNewFiles, events: events)
         live = turn
+        defer { if live === turn { live = nil } }
+        await tune(effort)
+        guard live === turn else { throw CancellationError() }
+        guard self.session == session else { throw AgentError(message: "\(name) stopped. Check that it's installed and signed in.", recovery: .another) }
         let call = Task { Message(body: try await rpc.request("session/prompt", ["sessionId": session, "prompt": [["type": "text", "text": prompt]]])) }
         prompting = call
-        defer {
-            if live === turn { live = nil }
-            if prompting == call { prompting = nil }
-        }
+        defer { if prompting == call { prompting = nil } }
         let result = try await call.value.body
         if result["stopReason"] as? String == "refusal" {
             throw AgentError(message: "\(name) declined that one.", recovery: .none)
@@ -455,11 +509,15 @@ final class ACPAgent: Agent {
     func answer(_ method: String, _ params: [String: Any]) -> [String: Any] {
         switch method {
         case "fs/write_text_file":
-            guard let path = params["path"] as? String, let content = params["content"] as? String, let file = live?.file, same(path, file) else {
-                return ["error": ["code": -32000, "message": "Quill only lets the agent write its working copy of the note."]]
+            guard let path = params["path"] as? String, let content = params["content"] as? String, let turn = live, let file = turn.file,
+                  let target = same(path, file) ? file : turn.allowNewFiles ? staged(path, beside: file) : nil
+            else {
+                let also = live?.allowNewFiles == true ? " and new Markdown files beside it" : ""
+                return ["error": ["code": -32000, "message": "Quill only lets the agent write its working copy of the note\(also)."]]
             }
             do {
-                try content.write(toFile: path, atomically: true, encoding: .utf8)
+                try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try content.write(to: target, atomically: true, encoding: .utf8)
                 return ["result": NSNull()]
             } catch {
                 return ["error": ["code": -32000, "message": error.localizedDescription]]
@@ -473,7 +531,7 @@ final class ACPAgent: Agent {
             let paths = locations.compactMap { $0["path"] as? String }
             let kind = call["kind"] as? String ?? "other"
             let allowed = live != nil && paths.count == locations.count
-                && permits(kind: kind, paths: paths, file: live?.file, readable: readable, url: input?["url"] as? String, hosts: live?.hosts ?? [])
+                && permits(kind: kind, paths: paths, file: live?.file, readable: readable, url: input?["url"] as? String, hosts: live?.hosts ?? [], allowNewFiles: live?.allowNewFiles ?? false)
             if allowed, kind == "read" { paths.forEach { live?.events(.read($0)) } }
             let option = allowed
                 ? options.first { $0["kind"] as? String == "allow_once" }
@@ -603,10 +661,14 @@ final class CodexAgent: Agent {
     }
 
     func send(_ prompt: String, file: URL?, base: String, links: [URL], events: @escaping @MainActor (AgentEvent) -> Void) async throws {
+        try await send(prompt, file: file, base: base, links: links, effort: .low, allowNewFiles: false, events: events)
+    }
+
+    func send(_ prompt: String, file: URL?, base: String, links: [URL], effort: Effort, allowNewFiles: Bool, events: @escaping @MainActor (AgentEvent) -> Void) async throws {
         guard let cwd else { throw AgentError(message: "Codex isn't ready yet.") }
         try await prepare(cwd: cwd, readable: [])
         guard let thread, let rpc else { throw AgentError(message: "Codex isn't ready yet.") }
-        var params: [String: Any] = ["threadId": thread, "effort": "low", "input": [["type": "text", "text": prompt]]]
+        var params: [String: Any] = ["threadId": thread, "effort": effort.rawValue, "input": [["type": "text", "text": prompt]]]
         if let preferred { params["model"] = preferred }
         let turn = Turn(events: events)
         live = turn

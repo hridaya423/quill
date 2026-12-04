@@ -17,12 +17,14 @@ final class Files: NSObject, WKURLSchemeHandler {
     nonisolated(unsafe) static var roots: Set<String> = []
 
     static func allowed(_ raw: String) -> Bool {
+        guard !raw.split(separator: "/").contains("..") else { return false }
         let resolve = { (p: String) in URL(fileURLWithPath: p).resolvingSymlinksInPath().path }
         let path = resolve(raw)
-        let home = resolve(NSHomeDirectory())
-        if path.hasPrefix(home + "/Library/") { return false }
-        let bases = roots.map(resolve).filter { $0 != home && path.hasPrefix($0 + "/") }
-        guard let base = bases.max(by: { $0.count < $1.count }) ?? (path.hasPrefix(home + "/") ? home : nil) else { return false }
+        let support = resolve(Ledger.dir.path)
+        let library = resolve(NSHomeDirectory()) + "/Library/"
+        if !path.hasPrefix(support + "/"), path.lowercased().hasPrefix(library.lowercased()) { return false }
+        let bases = (roots.map(resolve) + [support]).filter { path.hasPrefix($0 + "/") }
+        guard let base = bases.max(by: { $0.count < $1.count }) else { return false }
         return !path.dropFirst(base.count + 1).split(separator: "/").contains { $0.hasPrefix(".") }
     }
 

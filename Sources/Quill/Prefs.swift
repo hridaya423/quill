@@ -88,6 +88,21 @@ enum Prefs {
     static func model(_ agent: String) -> String? { store.string(forKey: "model." + agent) }
     static func setModel(_ value: String, for agent: String) { store.set(value, forKey: "model." + agent) }
 
+    static var effort: Effort {
+        get { Effort(rawValue: store.string(forKey: "effort") ?? "") ?? .low }
+        set { store.set(newValue.rawValue, forKey: "effort") }
+    }
+
+    static var brainstormEffort: Effort {
+        get { Effort(rawValue: store.string(forKey: "brainstormEffort") ?? "") ?? .high }
+        set { store.set(newValue.rawValue, forKey: "brainstormEffort") }
+    }
+
+    static var prosePolish: Bool {
+        get { store.bool(forKey: "prosePolish") }
+        set { store.set(newValue, forKey: "prosePolish") }
+    }
+
     static var onboarded: Bool {
         get { store.bool(forKey: "onboarded") }
         set { store.set(newValue, forKey: "onboarded") }

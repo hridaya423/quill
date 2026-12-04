@@ -26,6 +26,89 @@ struct FilesTests {
         #expect(!Files.allowed("\(home)/.t3/other/a.png"))
     }
 
+    @Test func onlyOpenFoldersAndPracticeNotesAreServed() throws {
+        let saved = Files.roots
+        defer { Files.roots = saved }
+        Files.roots = []
+        #expect(!Files.allowed("\(home)/Documents/secret.txt"))
+        Files.roots = ["\(home)/honey/app"]
+        #expect(Files.allowed("\(home)/honey/app/shot.png"))
+        #expect(!Files.allowed("\(home)/Documents/secret.txt"))
+        #expect(!Files.allowed("\(home)/todo.md"))
+        #expect(!Files.allowed("\(home)/honey/app-other/shot.png"))
+        #expect(!Files.allowed("\(home)/honey/app/../../Documents/secret.txt"))
+        #expect(Files.allowed(Ledger.dir.appending(path: "Practice/Your first edit.md").path))
+        #expect(!Files.allowed(Ledger.dir.appending(path: "Practice/.env").path))
+        #expect(!Files.allowed("\(home)/Library/Application Support/Other/notes.md"))
+        Files.roots = [home]
+        #expect(!Files.allowed("\(home)/library/Keychains/login.keychain-db"))
+    }
+
+    @Test func aLinkOutOfAnOpenFolderIsNotServed() throws {
+        let base = FileManager.default.temporaryDirectory.appending(path: "quill-allow-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: base) }
+        let fm = FileManager.default
+        try fm.createDirectory(at: base.appending(path: "open"), withIntermediateDirectories: true)
+        try fm.createDirectory(at: base.appending(path: "shut"), withIntermediateDirectories: true)
+        try "in".write(to: base.appending(path: "open/in.txt"), atomically: true, encoding: .utf8)
+        try "out".write(to: base.appending(path: "shut/out.txt"), atomically: true, encoding: .utf8)
+        try fm.createSymbolicLink(at: base.appending(path: "open/door"), withDestinationURL: base.appending(path: "shut"))
+        let saved = Files.roots
+        defer { Files.roots = saved }
+        Files.roots = [base.appending(path: "open").path]
+        let status = { (file: String) in
+            let task = SchemeTask(URLRequest(url: URL(string: Files.url(base.appending(path: file)))!))
+            Files().webView(WKWebView(), start: task)
+            return task.status
+        }
+        #expect(status("open/in.txt") == 200)
+        #expect(status("shut/out.txt") == -1)
+        #expect(status("open/door/out.txt") == -1)
+    }
+
+    @Test func newMarkdownIsStagedOnlyInsideTheWorkingCopyFolder() throws {
+        let fm = FileManager.default
+        let base = fm.temporaryDirectory.appending(path: "quill-stage-\(UUID().uuidString)")
+        defer { try? fm.removeItem(at: base) }
+        let room = base.appending(path: "room")
+        try fm.createDirectory(at: room, withIntermediateDirectories: true)
+        try fm.createDirectory(at: base.appending(path: "vault"), withIntermediateDirectories: true)
+        try fm.createSymbolicLink(at: room.appending(path: "door"), withDestinationURL: base.appending(path: "vault"))
+        try fm.createSymbolicLink(at: room.appending(path: "dangling.md"), withDestinationURL: base.appending(path: "vault/later.md"))
+        let file = room.appending(path: "Note.md")
+        try "x".write(to: file, atomically: true, encoding: .utf8)
+        let at = { (p: String) in room.path + "/" + p }
+        for good in ["Plan.md", "plans/deep/Plan.md"] {
+            #expect(staged(at(good), beside: file)?.path.hasSuffix("/room/" + good) == true, "\(good)")
+            #expect(permits(kind: "edit", paths: [file.path, at(good)], file: file, readable: [], allowNewFiles: true))
+            #expect(!permits(kind: "edit", paths: [at(good)], file: file, readable: []))
+        }
+        let bad = ["Plan.txt", "Plan", ".env", ".hidden/Plan.md", "../vault/Plan.md", "door/Plan.md", "door/../Plan.md", "dangling.md"].map(at)
+            + [base.appending(path: "vault/Plan.md").path, "\(home)/Documents/Plan.md", "Plan.md"]
+        for path in bad {
+            #expect(staged(path, beside: file) == nil, "\(path)")
+            #expect(!permits(kind: "edit", paths: [path], file: file, readable: [], allowNewFiles: true), "\(path)")
+        }
+        #expect(!permits(kind: "edit", paths: [at("Plan.md")], file: nil, readable: [], allowNewFiles: true))
+    }
+
+    @Test func aProposedFileIsAnnouncedAndNeverWritten() {
+        var proposed: [String] = []
+        let run = { (allow: Bool, path: String) -> String in
+            let box = Toolbox(doc: "", readable: [], allowNewFiles: allow) { if case .proposedFile(let p, let c) = $0 { proposed.append("\(p)|\(c)") } }
+            box.start(0, "propose_file")
+            box.feed(0, String(decoding: try! JSONSerialization.data(withJSONObject: ["relative_path": path, "content": "# Plan"]), as: UTF8.self))
+            return box.finish(0)!.result.result
+        }
+        #expect(run(false, "plans/quill-never-written").contains("isn't taking new files"))
+        #expect(run(true, "../quill-never-written.md").contains("Quill can't take"))
+        #expect(proposed.isEmpty)
+        #expect(run(true, "plans/quill-never-written").hasPrefix("Proposed plans/quill-never-written.md."))
+        #expect(proposed == ["plans/quill-never-written.md|# Plan"])
+        #expect(!FileManager.default.fileExists(atPath: "plans/quill-never-written.md"))
+        #expect(Tool.all.contains { $0.name == "propose_file" })
+    }
+
     @Test func aLoneFileInABroadFolderOpensInTheHomeWindow() throws {
         #expect(AppDelegate.root(for: URL(fileURLWithPath: "\(home)/todo.md")) == nil)
         #expect(AppDelegate.root(for: URL(fileURLWithPath: "\(home)/Documents/todo.md")) == nil)

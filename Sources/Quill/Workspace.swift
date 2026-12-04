@@ -840,6 +840,8 @@ final class Workspace {
                             self.tagged = json
                         case .read(let path):
                             self.cite(path)
+                        case .proposedFile:
+                            break
                         }
                     }
                     guard turn == id else { return }
