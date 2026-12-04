@@ -2,7 +2,7 @@
 import Base from '../layouts/Base.astro';
 import Brand from '../components/Brand.astro';
 import GitHub from '../components/GitHub.astro';
-import { download } from '../data/site';
+import { download, github } from '../data/site';
 import brand from '../data/brand.json';
 ---
 <Base>
@@ -10,21 +10,57 @@ import brand from '../data/brand.json';
     <section class="hero" aria-labelledby="hero-title">
       <script is:inline>
         const openingHero = document.currentScript.closest('.hero');
-        if (matchMedia('(prefers-reduced-motion: no-preference)').matches) {
+        let introSeen = false;
+        try {
+          introSeen = sessionStorage.getItem('quill-intro-seen') === '1';
+        } catch {}
+        if (introSeen) openingHero.classList.add('intro-seen');
+        else if (matchMedia('(prefers-reduced-motion: no-preference)').matches) {
           openingHero.classList.add('opening-pending');
           setTimeout(() => openingHero.classList.remove('opening-pending'), 3500);
         }
       </script>
       <div class="daylight" aria-hidden="true"></div>
       <canvas class="light-canvas" aria-hidden="true"></canvas>
-      <header class="hero-nav shell"><p>A writing app for Mac.</p><GitHub /></header>
+      <header class="hero-nav shell"><p>A writing app for Mac.</p><div class="nav-links"><a class="nav-link" href="/getting-started">Getting started</a><GitHub /></div></header>
       <h1 id="hero-title" class="sr-only">Quill. A writing app for Mac.</h1>
       <div class="hero-art" aria-hidden="true"><Brand class="hero-mark" /></div>
       <svg class="intro-q" viewBox="-376.1853 -413.4282 768.9853 965.6282" aria-hidden="true"><path d={brand.q} pathLength="1" fill-rule="evenodd" /></svg>
-      <div class="hero-bottom shell"><div class="hero-copy"><h2>Hold a key. Say the change.</h2><p>Your AI edits right in your draft.</p></div><a class="download-link" href={download}>Download for Mac<svg class="download-arrow" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.5v10M3.5 8.5 8 13l4.5-4.5" /></svg></a></div>
+      <div class="hero-bottom shell"><div class="hero-copy"><h2>Hold a key. Say the change.</h2><p>Your AI edits right in your draft.</p></div><div class="hero-action"><a class="download-link" href={download}>Download for Mac<svg class="download-arrow" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.5v10M3.5 8.5 8 13l4.5-4.5" /></svg></a><p class="requirement">Requires macOS 26 or later</p></div></div>
       <button class="skip-intro" type="button" aria-label="Skip opening" hidden>Skip</button>
     </section>
 
+    <section class="product section-shell" aria-labelledby="product-title">
+      <div class="product-head">
+        <h2 id="product-title">Watch your draft change.</h2>
+        <p>Quill is a Markdown editor for Mac. Say what to change, and your co-writer strikes the old words and types the new ones into your note.</p>
+      </div>
+      <figure class="showcase">
+        <div class="showcase-mat">
+          <picture>
+            <source media="(prefers-reduced-motion: reduce)" srcset="/demo-still.png" />
+            <img src="/demo.gif" width="1200" height="732" loading="lazy" decoding="async" alt="Claude Code rewrites a hedging email into two direct sentences inside Quill. The old words strike through, the new words type in, and the writer keeps the changes." />
+          </picture>
+        </div>
+        <figcaption>A real recording of Claude Code in Quill. The wait for the reply plays at 4× speed.</figcaption>
+      </figure>
+      <dl class="facts">
+        <div><dt>Your notes stay files.</dt><dd>Quill writes plain Markdown into a folder you choose, so Obsidian can open the same notes.</dd></div>
+        <div><dt>Bring your co-writer.</dt><dd>Claude Code, Codex, Cursor, Gemini CLI, OpenCode, and more, each through its own sign-in. Or use your own API key with Anthropic or an OpenAI-compatible endpoint.</dd></div>
+        <div><dt>Keep it or revert it.</dt><dd>Changes appear in place, next to the words they replace. Decide one at a time, or all at once.</dd></div>
+        <div><dt>Think before you edit.</dt><dd>Ask “what do you think?” to brainstorm without changing a word. Write a Mermaid block and Quill draws the diagram as you type.</dd></div>
+      </dl>
+      <a class="text-link product-next" href="/getting-started">Get started with Quill <span aria-hidden="true">→</span></a>
+    </section>
   </main>
+  <footer class="site-footer section-shell">
+    <a href="/" aria-label="Quill home"><Brand class="small-brand" /></a>
+    <nav aria-label="Footer">
+      <a href={download}>Download (macOS 26+)</a>
+      <a href="/getting-started">Getting started</a>
+      <a href={github}>GitHub</a>
+      <a href={`${github}/blob/main/LICENSE`}>Apache 2.0 license</a>
+    </nav>
+  </footer>
   <script>import { start } from '../scripts/site'; start();</script>
 </Base>

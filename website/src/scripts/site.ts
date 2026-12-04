@@ -16,7 +16,9 @@ export function start() {
   const copy = hero.querySelector<HTMLElement>(".hero-copy")!;
   const download = hero.querySelector<HTMLAnchorElement>(".download-link")!;
   const skip = hero.querySelector<HTMLButtonElement>(".skip-intro")!;
-  const text = [nav, copy, download];
+  const note = hero.querySelector<HTMLElement>(".requirement")!;
+  const text = [nav, copy, download, note];
+  const seen = hero.classList.contains("intro-seen");
   const trace = hero.querySelector<SVGSVGElement>(".intro-q")!;
   const path = trace.querySelector("path")!;
   const media = gsap.matchMedia();
@@ -130,14 +132,20 @@ export function start() {
       opening.progress(1).pause();
       complete();
     };
-    if (surface) {
+    if (surface && !seen) {
       skip.hidden = false;
       nav.inert = true;
       bottom.inert = true;
       nav.setAttribute("aria-hidden", "true");
       bottom.setAttribute("aria-hidden", "true");
       opening.restart();
-    } else finishOpening();
+      try {
+        sessionStorage.setItem("quill-intro-seen", "1");
+      } catch {}
+    } else {
+      finishOpening();
+      surface?.render(0);
+    }
     hero.classList.remove("opening-pending");
     const contextLost = (event: Event) => {
       event.preventDefault();

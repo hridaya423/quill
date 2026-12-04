@@ -86,8 +86,8 @@ export function daylight(
   const gl = renderer.gl;
   const texture = (path: string) => {
     const surface = document.createElement("canvas");
-    surface.width = 2048;
-    surface.height = 1080;
+    surface.width = 1024;
+    surface.height = 540;
     const ctx = surface.getContext("2d")!;
     ctx.scale(surface.width / 2157.9, surface.height / 1137.2);
     ctx.translate(442.9, 561);
