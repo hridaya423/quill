@@ -67,6 +67,8 @@ Select text first, and "this" means the selection. With only the caret placed, "
 
 Ask a question, or ask "what do you think?", and the co-writer answers without a change. A short answer shows in the pill. A longer one stays in the margin beside the passage until you dismiss it. Say "just notes", or press ⌥↩ in the command bar, to get notes without any edit.
 
+Pick **Fast** or **Deep** in the command bar to set how hard the co-writer works on an edit. **Prose polish**, under **Settings > General**, catches AI clichés and dashes and asks the co-writer to rewrite them. It is off until you turn it on.
+
 <details>
 <summary>Keyboard shortcuts</summary>
 
@@ -74,6 +76,7 @@ Ask a question, or ask "what do you think?", and the co-writer answers without a
 |---|---|
 | Hold right ⌥ | Talk |
 | ⌘K | Type a request |
+| ⇧⌘B | Open or close Brainstorm |
 | ⇧⌘K | Talk without holding a key |
 | ⌥↩︎ | Ask for notes only, from the command bar |
 | ⌘. | Stop the co-writer |
@@ -85,7 +88,7 @@ Ask a question, or ask "what do you think?", and the co-writer answers without a
 | ⌘[ | Go to the previous change |
 | ← → | Show the other co-writer's version of the change |
 | ⌘Z | Take back the whole request |
-| ⌘P | Find a note |
+| ⌘P | Search note titles and text |
 | ⌘F | Find in the note |
 | ⌥⌘F | Find and replace in the note |
 | ⌘E | Find the selected words |
@@ -93,6 +96,16 @@ Ask a question, or ask "what do you think?", and the co-writer answers without a
 | ⌘, | Settings |
 
 </details>
+
+## Think it through first
+
+Press ⇧⌘B to open Brainstorm beside your note. Each note keeps its own conversation, and the replies keep their headings, lists, and code. Press **+ Pin…** to give the co-writer more files or folders to read. When an idea settles, press **Apply to note** and review the changes like any other edit.
+
+A co-writer can also propose new Markdown files, such as the parts of a plan. Quill shows each one with **Create file** and **Dismiss**, and adds nothing to your folder until you press **Create file**.
+
+## Add images
+
+Paste or drop an image into a note. Quill saves it in an `assets` folder beside the note and links it. A dropped Markdown file becomes a link, and a dropped text file goes into the note.
 
 ## Open any folder
 

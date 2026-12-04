@@ -48,6 +48,7 @@ final class Page: WKWebView {
     var onDismissNote: ((Int) -> Void)?
     var onNoteHover: ((Int?) -> Void)?
     var onEmbed: ((String) -> Void)?
+    var onFiles: (([Dropped]) -> Void)?
     var editable = true {
         didSet { if editable != oldValue { call("quill.editable(\(editable))") } }
     }
@@ -125,6 +126,10 @@ final class Page: WKWebView {
 
     func sweep() {
         call("quill.sweep()")
+    }
+
+    func insert(_ text: String) {
+        call("quill.insert(\(json(text)))")
     }
 
     func tint(_ range: NSRange?) {
@@ -362,6 +367,11 @@ final class Page: WKWebView {
             if let title = body["title"] as? String { onOpenNote?(title) }
         case "embed":
             if let target = body["target"] as? String { onEmbed?(target) }
+        case "pasteImage":
+            onFiles?([Self.dropped(body)])
+        case "dropFiles":
+            let files = (body["files"] as? [[String: Any]] ?? []).map(Self.dropped)
+            if !files.isEmpty { onFiles?(files) }
         case "link":
             if let raw = body["url"] as? String {
                 if let url = URL(string: raw), let scheme = url.scheme?.lowercased() {
@@ -372,6 +382,10 @@ final class Page: WKWebView {
         default:
             break
         }
+    }
+
+    private static func dropped(_ body: [String: Any]) -> Dropped {
+        Dropped(name: body["name"] as? String ?? "file", mime: body["mime"] as? String ?? "", data: body["data"] as? String, text: body["text"] as? String)
     }
 
     private func restore() {

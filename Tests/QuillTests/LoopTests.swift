@@ -420,7 +420,9 @@ struct LoopTests {
         let bad: (String) -> String = { $0.replacingOccurrences(of: "We are basically trying to kind of build a tool", with: "We build more than a tool — not just an editor") }
         let agent = ScriptedAgent([bad, bad])
         let (ws, text, _) = try await setup(agent)
-        defer { ws.quit() }
+        let polish = ws.prosePolish
+        defer { ws.quit(); ws.prosePolish = polish }
+        ws.prosePolish = true
         ws.ask("make it punchy")
         await settle(ws)
         #expect(agent.prompts.count == 2)
@@ -639,7 +641,7 @@ struct LoopTests {
         let measuring = Task { await ws.measure() }
         ws.learn = false
         #expect(!Prefs.learn)
-        await measuring.value
+        _ = await measuring.value
         #expect(!FileManager.default.fileExists(atPath: ws.keeper.url.path))
         ws.learn = true
         await ws.measure()

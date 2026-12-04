@@ -100,6 +100,149 @@ struct Snapshots {
         return v
     }
 
+    static let reply = #"""
+    ## Two ways to launch
+
+    Both work. The difference is **who hears it first**.
+
+    - **Quiet beta:** twenty writers, one week, fix what breaks.
+    - **Public post:** more signal, but the rough edges are the first impression.
+      - Needs a recording and pricing.
+
+    | Path | Cost | Risk |
+    |---|---|---|
+    | Beta | 1 week | Slow signal |
+    | Public | 3 days | Loud bugs |
+
+    ```swift
+    let cohort = writers.filter(\.daily).prefix(20)
+    ```
+
+    I'd start with the beta. Want it split into its own plan?
+    """#
+
+    @Test(.enabled(if: dir != nil && BrainstormTests.support != nil)) func brainstorm() async throws {
+        Brand.register()
+        for dark in [false, true] {
+            NSApplication.shared.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+            let desk = Desk(root: try Self.vault(), home: true, cascadeFrom: nil) { _ in }
+            let ws = desk.ws, editor = desk.editor, w = desk.window
+            ws.replace(ScriptedAgent([]))
+            defer { ws.quit(); w.close() }
+            w.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+            w.setFrameOrigin(NSPoint(x: -6000, y: 200))
+            w.orderFront(nil)
+            w.setContentSize(NSSize(width: 1240, height: 980))
+            try await until(8) { editor.text.ready }
+            ws.refresh()
+            let note = try #require(ws.notes.first { $0.title == "pitch" }).url
+            ws.open(note)
+            editor.chrome.hinting = false
+            ws.threads[note] = [
+                BrainstormMessage(role: .writer, text: "Should we launch quietly or with a public post? Check the launch plan."),
+                BrainstormMessage(role: .assistant, text: Self.reply, sources: [ws.vault.appending(path: "Projects/Launch plan.md")]),
+            ]
+            ws.pin([ws.vault.appending(path: "Projects"), ws.vault.appending(path: "Groceries.md")])
+            editor.chrome.brainstorm = true
+            func shot(_ name: String) async {
+                try? await Task.sleep(for: .milliseconds(700))
+                await Self.render(w.contentView!, name, dark: dark)
+            }
+            await shot("brainstorm-thread")
+            ws.proposals = [ProposedFile(relativePath: "Projects/Beta plan.md", content: "# Beta plan\n\n- Invite twenty writers on Monday\n- Daily notes on what breaks\n- Decide on Friday\n")]
+            await shot("brainstorm")
+            editor.chrome.brainstorm = false
+            await shot("proposal-shelf")
+            editor.chrome.brainstorm = true
+            ws.proposals = []
+            ws.threads[note] = []
+            ws.pinned = []
+            await shot("brainstorm-empty")
+            editor.chrome.thought = "go on"
+            let answer = BrainstormMessage(role: .assistant, text: "## Risks\n\n- Slow signal")
+            ws.threads[note] = [BrainstormMessage(role: .writer, text: "what could go wrong?"), answer]
+            ws.musing = answer.id
+            ws.activity = "Reading Launch plan"
+            await shot("brainstorm-streaming")
+            editor.chrome.brainstorm = false
+            await shot("brainstorm-aside")
+            ws.musing = nil
+            editor.chrome.commanding = true
+            await shot("command-depth")
+            editor.chrome.commanding = false
+        }
+    }
+
+    @Test(.enabled(if: dir != nil)) func tableAndCode() async throws {
+        Brand.register()
+        for dark in [false, true] {
+            NSApplication.shared.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+            let vault = try Self.vault()
+            try """
+            # Release matrix
+
+            | Surface | Owner | Status |
+            |---|---|:--:|
+            | Editor | Maya | **Ready** |
+            | Co-writers | Sam | In review |
+            | Website | Priya | `blocked` |
+
+            ```swift
+            struct Release: Sendable {
+                let version = "0.3"
+                func ship(to channel: Channel) async throws -> Bool { true }
+            }
+            ```
+
+            ```ts
+            export const ready = (items: Item[]) => items.filter((item) => item.status === 'ready');
+            ```
+            """.write(to: vault.appending(path: "Matrix.md"), atomically: true, encoding: .utf8)
+            let ws = Workspace(vault: vault)
+            let editor = EditorController(ws: ws)
+            let w = Self.window(NSSize(width: 980, height: 720), dark: dark)
+            w.isReleasedWhenClosed = false
+            w.contentViewController = editor
+            w.setContentSize(NSSize(width: 980, height: 720))
+            w.backgroundColor = Theme.paper
+            w.orderFront(nil)
+            w.setFrameOrigin(NSPoint(x: -6000, y: 200))
+            defer { ws.quit(); w.close() }
+            try await until(8) { editor.text.ready }
+            ws.refresh()
+            ws.open(try #require(ws.notes.first { $0.title == "Matrix" }).url)
+            editor.chrome.hinting = false
+            try await Task.sleep(for: .milliseconds(1200))
+            try? await still(editor.text)
+            try await Task.sleep(for: .milliseconds(500))
+            await Self.render(w.contentView!, "table-code", dark: dark)
+        }
+    }
+
+    @Test(.enabled(if: dir != nil && BrainstormTests.support != nil)) func contentSearch() async throws {
+        Brand.register()
+        for dark in [false, true] {
+            NSApplication.shared.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+            let desk = Desk(root: try Self.vault(), home: true, cascadeFrom: nil) { _ in }
+            let ws = desk.ws, editor = desk.editor, w = desk.window
+            ws.replace(ScriptedAgent([]))
+            defer { ws.quit(); w.close() }
+            w.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+            w.setFrameOrigin(NSPoint(x: -6000, y: 200))
+            w.orderFront(nil)
+            w.setContentSize(NSSize(width: 1100, height: 720))
+            try await until(8) { editor.text.ready }
+            try "# Retro\n\n- The hardest part of the quarter was revising the pricing page while the launch date kept moving under us.\n".write(to: ws.vault.appending(path: "Journal/Retro.md"), atomically: true, encoding: .utf8)
+            ws.refresh()
+            ws.open(try #require(ws.notes.first { $0.title == "pitch" }).url)
+            editor.chrome.hinting = false
+            editor.chrome.query = "revis"
+            try await until { ws.found?.query == "revis" }
+            try await Task.sleep(for: .milliseconds(700))
+            await Self.render(w.contentView!, "search-content", dark: dark)
+        }
+    }
+
     @Test(.enabled(if: dir != nil)) func states() async throws {
         Brand.register()
         for dark in [false, true] {

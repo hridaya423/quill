@@ -1,5 +1,18 @@
 # Progress
 
+## Wave 2: Brainstorm, proposed files, search, paste and drop (2026-12-04, done)
+- Brainstorm is a right-hand panel (⇧⌘B, Co-writer menu, titlebar button), shut by default. Each note keeps its thread in `<support>/brainstorm/<key>.json`, and a rename carries it. Replies stream as full Markdown (`MarkdownBlock` in QuillCore, `Rendered` in `Brainstorm.swift`); `readable` and `crisp` never touch them. **Apply to note** sends the reply as an idea through the normal edit path, so it lands as reviewable changes.
+- Proposed files come from `propose_file` and from new `.md` files left in the turn's desk folder. Nothing reaches the vault before **Create file**, which checks the path again, refuses to leave the vault, and moves a draft into place so it never overwrites.
+- Edits use the Fast or Deep effort setting (default Fast), Brainstorm has its own (default Deep), and the polish retry is now opt-in as **Prose polish**. Settings changes reach every open folder window.
+- One turn runs at a time. Brainstorm and edits share the co-writer, so the command bar keeps its draft while a reply streams. Apply skips the crew, and crew mates cannot propose files. Brainstorm replies never go through the polish retry.
+- Sidebar search covers titles and text. Titles rank first, bodies are read off the main thread after 120 ms, and reads are cached by modification date.
+- Pasted and dropped images save to `assets/` beside the note. A dropped Markdown file becomes a link, and a text file goes inline. Anything else shows an error, because the web bridge sends no bytes for it.
+- Files: only `Practice` in the support folder is served now, and `~/library` is refused in any case. A lone note outside the vault serves its own folder; a note directly in the home folder or `/` serves only its `assets`.
+- Fixes: the pill swaps content without a double exposure; the page hides when no note is open; the onboarding notes badge sits inside the card; the Also ask chips lost a stray sliver, which came from stroking a continuous-corner capsule.
+- Opening the panel in a narrow window widens the window (640 pt became 961 pt), the native split view behaviour.
+- Evidence: `scripts/test.sh --scratch-path <new folder> --no-parallel` passes 177 app tests in 26 suites (23 of them opt-in and skipped) and 81 core tests. The only Swift warnings are in `Live.swift` and `ReviewPageTests.swift`, which this wave did not touch. `palette.py` and `brandcheck.py` pass. Snapshots `brainstorm-*`, `proposal-shelf`, `command-depth`, `table-code`, and `search-content` inspected in light and dark. The test for kept margin notes and fresh threads failed with its two fixes removed.
+- Not checked: a live co-writer, a drag from Finder into a visible window, and the pill transition on screen (checked from offscreen frame captures only).
+
 ## Audit (2026-11-09)
 - A full read of the app, the editor, the website, the scripts, and the docs. Findings, plans, and what was left for review are in `plans/README.md`. A UI direction is in `plans/ux-vision.md`.
 - Baseline at `983379e`: `scripts/test.sh` passes 74 app and 64 core tests with a fresh build folder. An old `.build` fails with a missing `metal` path after a Metal toolchain update; `scripts/test.sh --scratch-path <new folder>` or deleting `.build` clears it.

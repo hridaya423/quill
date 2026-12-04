@@ -1,6 +1,6 @@
 import Foundation
 
-public struct ProposedFile: Equatable, Sendable, Identifiable {
+public struct ProposedFile: Equatable, Sendable, Identifiable, Codable {
     public var id: UUID
     public var relativePath: String
     public var content: String

@@ -173,6 +173,39 @@ struct GeneralPane: View {
             .labelsHidden()
             .fixedSize()
         }
+        Block(title: "Thinking", note: "Fast answers sooner. Deep reads and reasons longer before it answers.") {
+            Card {
+                depth("Edits", "What you ask for in the note", $ws.effort)
+                Hairline()
+                depth("Brainstorm", "Replies in the Brainstorm panel", $ws.brainstormEffort)
+            }
+        }
+        Block(title: "Prose polish", note: "Catch AI clichés and dashes and ask the co-writer to rewrite them.") {
+            Card {
+                Row {
+                    Text("Rewrite edits that sound like AI").font(.system(size: 13)).foregroundStyle(Color.ink)
+                } trailing: {
+                    Toggle("Prose polish", isOn: $ws.prosePolish).toggleStyle(.switch).controlSize(.small).labelsHidden()
+                }
+            }
+        }
+    }
+
+    private func depth(_ title: String, _ detail: String, _ value: Binding<Effort>) -> some View {
+        Row {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title).font(.system(size: 13, weight: .medium)).foregroundStyle(Color.ink)
+                Text(detail).font(.system(size: 11.5)).foregroundStyle(Color.soft)
+            }
+        } trailing: {
+            Picker(title, selection: value) {
+                ForEach(Effort.allCases, id: \.self) { Text($0.label).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .fixedSize()
+        }
+        .padding(.vertical, 5)
     }
 }
 
@@ -224,9 +257,9 @@ struct CowritersPane: View {
                         }
                         .padding(.horizontal, 10)
                         .frame(height: 30)
-                        .background(Capsule().fill(mate ? Color.accentInk.opacity(0.08) : Color.sheet.opacity(0.7)))
-                        .overlay(Capsule().strokeBorder(mate ? Color.accentInk : Color.rule, lineWidth: mate ? 1.2 : 1))
-                        .contentShape(Capsule())
+                        .background(Capsule(style: .circular).fill(mate ? Color.accentInk.opacity(0.08) : Color.sheet.opacity(0.7)))
+                        .overlay(Capsule(style: .circular).strokeBorder(mate ? Color.accentInk : Color.rule, lineWidth: mate ? 1.2 : 1))
+                        .contentShape(Capsule(style: .circular))
                     }
                     .buttonStyle(Press())
                     .disabled(!ready)
@@ -235,6 +268,8 @@ struct CowritersPane: View {
                     .accessibilityAddTraits(mate ? .isSelected : [])
                 }
             }
+            .padding(.horizontal, 2)
+            .padding(.vertical, 1)
         }
         Block(title: ws.spec.name, note: hint) {
             Card {
@@ -442,6 +477,7 @@ struct Shortcut {
     static let ask = Shortcut(title: "Ask", key: "k", group: "Asking")
     static let talk = Shortcut(title: "Talk without holding", key: "k", mods: [.command, .shift], group: "Asking")
     static let stop = Shortcut(title: "Stop", key: ".", group: "Asking")
+    static let brainstorm = Shortcut(title: "Brainstorm", key: "b", mods: [.command, .shift], group: "Asking")
     static let notesOnly = Shortcut(title: "Ask for notes only", key: "\r", mods: .option, group: "Asking", inMenu: false)
     static let keep = Shortcut(title: "Keep change", key: "\r", group: "Reviewing")
     static let revert = Shortcut(title: "Revert change", key: "\u{8}", group: "Reviewing")
@@ -458,7 +494,7 @@ struct Shortcut {
     static let newNote = Shortcut(title: "New note", key: "n", group: "Notes")
     static let settings = Shortcut(title: "Settings", key: ",", group: "Notes")
 
-    static let all = [ask, talk, notesOnly, stop, keep, revert, keepAll, revertAll, next, previous, flip, undo, quickOpen, find, replace, findSelection, newNote, settings]
+    static let all = [ask, talk, brainstorm, notesOnly, stop, keep, revert, keepAll, revertAll, next, previous, flip, undo, quickOpen, find, replace, findSelection, newNote, settings]
 
     static func group(_ name: String) -> [Shortcut] { all.filter { $0.group == name } }
 }

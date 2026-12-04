@@ -712,8 +712,8 @@ struct Pitch: View {
                             .foregroundStyle(Brand.cloud.opacity(struck ? 0.4 : 0.8))
                             .padding(.horizontal, 10)
                             .frame(height: 28)
-                            .background(Capsule().fill(Brand.cloud.opacity(0.06)))
-                            .overlay(Capsule().strokeBorder(Brand.cloud.opacity(0.1), lineWidth: 1))
+                            .background(Capsule(style: .circular).fill(Brand.cloud.opacity(0.06)))
+                            .overlay(Capsule(style: .circular).strokeBorder(Brand.cloud.opacity(0.1), lineWidth: 1))
                             .fixedSize()
                     }
                 }
@@ -725,25 +725,21 @@ struct Pitch: View {
             }
             Paper(width: 450) {
                 VStack(alignment: .leading, spacing: 18) {
+                    if let notes, notes > 0 {
+                        Text(notes == 1 ? "1 note ready" : "\(notes.formatted()) notes ready")
+                            .font(Brand.display(12, .semibold))
+                            .foregroundStyle(Brand.night)
+                            .padding(.horizontal, 11)
+                            .frame(height: 25)
+                            .background(Capsule().fill(Brand.sky))
+                            .transition(.scale(scale: 0.9, anchor: .leading).combined(with: .opacity))
+                    }
                     Text("Write with a co-writer, right in your draft.")
                         .font(Brand.display(21, .semibold)).foregroundStyle(Brand.ink)
                         .fixedSize(horizontal: false, vertical: true)
                     feature("mic.fill", "Say what to change", "Hold a key and talk to your draft. Claude Code, Codex, or Cursor makes the change.")
                     feature("text.cursor", "Edits land in place", "Every change is marked in your text. Keep it or revert it.")
                     feature("folder.fill", "Your files stay yours", "Plain Markdown in \(place). Quill learns how you write.")
-                }
-            }
-            .overlay(alignment: .topTrailing) {
-                if let notes, notes > 0 {
-                    Text(notes == 1 ? "1 note ready" : "\(notes.formatted()) notes ready")
-                        .font(Brand.display(12.5, .semibold))
-                        .foregroundStyle(Brand.night)
-                        .padding(.horizontal, 12)
-                        .frame(height: 28)
-                        .background(Capsule().fill(Brand.sky))
-                        .shadow(color: .black.opacity(0.35), radius: 12, y: 6)
-                        .offset(x: 14, y: -14)
-                        .transition(.scale.combined(with: .opacity))
                 }
             }
         }

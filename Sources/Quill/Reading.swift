@@ -6,7 +6,7 @@ func browsable(_ path: String) -> Bool {
     let target = URL(fileURLWithPath: path).standardizedFileURL.resolvingSymlinksInPath().path
     guard target.hasPrefix(base + "/") else { return false }
     let parts = target.dropFirst(base.count + 1).split(separator: "/")
-    return parts.first != "Library" && !parts.contains { $0.hasPrefix(".") }
+    return parts.first?.lowercased() != "library" && !parts.contains { $0.hasPrefix(".") }
 }
 
 func located(_ path: String) -> URL {

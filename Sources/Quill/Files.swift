@@ -20,10 +20,10 @@ final class Files: NSObject, WKURLSchemeHandler {
         guard !raw.split(separator: "/").contains("..") else { return false }
         let resolve = { (p: String) in URL(fileURLWithPath: p).resolvingSymlinksInPath().path }
         let path = resolve(raw)
-        let support = resolve(Ledger.dir.path)
+        let practice = resolve(Ledger.dir.path) + "/Practice"
         let library = resolve(NSHomeDirectory()) + "/Library/"
-        if !path.hasPrefix(support + "/"), path.lowercased().hasPrefix(library.lowercased()) { return false }
-        let bases = (roots.map(resolve) + [support]).filter { path.hasPrefix($0 + "/") }
+        if !path.hasPrefix(practice + "/"), path.lowercased().hasPrefix(library.lowercased()) { return false }
+        let bases = (roots.map(resolve) + [practice]).filter { path.hasPrefix($0 + "/") }
         guard let base = bases.max(by: { $0.count < $1.count }) else { return false }
         return !path.dropFirst(base.count + 1).split(separator: "/").contains { $0.hasPrefix(".") }
     }

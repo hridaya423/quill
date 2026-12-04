@@ -18,7 +18,14 @@ final class Chrome {
     var searching = false
     var onboarding = false
     var option = false
+    var brainstorm = false {
+        didSet { if brainstorm != oldValue { drawer(brainstorm) } }
+    }
+    var composing = false
+    var thought = ""
+    var query = ""
     @ObservationIgnored var send: (Bool) -> Void = { _ in }
+    @ObservationIgnored var drawer: (Bool) -> Void = { _ in }
     var talkKey = Prefs.talkKey {
         didSet { Prefs.talkKey = talkKey }
     }
@@ -65,6 +72,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var desks: [Desk] = []
     private var settings: NSWindow?
     private var tabs: SettingsTabs?
+    private weak var settingsSource: Desk?
     private var restoring = false
 
     private var desk: Desk {
@@ -105,10 +113,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         made.onClose = { [weak self] gone in
             guard let self else { return }
             self.desks.removeAll { $0 === gone }
+            if self.settingsSource === gone {
+                self.settings?.close()
+                self.settings = nil
+                self.tabs = nil
+            }
             if !self.terminating { self.remember() }
             if self.desks.isEmpty { self.settings?.close() }
         }
         desks.append(made)
+        Self.follow(made) { [weak self] in self?.desks ?? [] }
         made.window.makeKeyAndOrderFront(nil)
         made.ws.start()
         if !home { NSDocumentController.shared.noteNewRecentDocumentURL(root) }
@@ -320,6 +334,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             item("Ask…", #selector(ask), .ask, target: self),
             item("Talk", #selector(toggleTalk), .talk, target: self),
             hold,
+            item("Brainstorm", #selector(toggleBrainstorm), .brainstorm, target: self),
             item("Stop", #selector(stop), .stop, target: self),
             .separator(),
             item("Keep Change", #selector(keepChange), .keep, target: self),
@@ -419,6 +434,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
     @objc private func ask() { editor.command() }
     @objc private func toggleTalk() { editor.toggleTalk() }
+    @objc private func toggleBrainstorm() { editor.chrome.brainstorm.toggle() }
     @objc private func holdHint() {}
     @objc private func stop() { ws.cancelTurn() }
     @objc private func keepChange() { ws.focused.map { ws.keep([$0]) } }
@@ -555,7 +571,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if !w.setFrameUsingName("Settings") { w.center() }
             settings = w
             self.tabs = tabs
-            Self.follow(home) { [weak self] in self?.desks ?? [] }
+            settingsSource = home
         }
         if let pane { tabs?.show(pane) }
         settings?.makeKeyAndOrderFront(nil)
@@ -564,6 +580,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     static func follow(_ source: Desk, _ all: @escaping @MainActor @Sendable () -> [Desk]) {
         withObservationTracking {
             _ = (source.ws.agentID, source.ws.learn, source.ws.crew, source.editor.chrome.talkKey, source.editor.chrome.face)
+            _ = (source.ws.effort, source.ws.brainstormEffort, source.ws.prosePolish)
         } onChange: { [weak source] in
             Task { @MainActor in
                 guard let source else { return }
@@ -576,8 +593,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     static func spread(_ source: Desk, to all: [Desk]) {
         let ws = source.ws, chrome = source.editor.chrome
         for d in all where d !== source {
-            d.ws.agentID = ws.agentID
+            if d.ws.agentID != ws.agentID { d.ws.agentID = ws.agentID }
             if d.ws.learn != ws.learn { d.ws.learn = ws.learn }
+            if d.ws.effort != ws.effort { d.ws.effort = ws.effort }
+            if d.ws.brainstormEffort != ws.brainstormEffort { d.ws.brainstormEffort = ws.brainstormEffort }
+            if d.ws.prosePolish != ws.prosePolish { d.ws.prosePolish = ws.prosePolish }
             for id in Set(d.ws.crew).symmetricDifference(ws.crew) { d.ws.toggle(mate: id) }
             if d.editor.chrome.talkKey != chrome.talkKey { d.editor.chrome.talkKey = chrome.talkKey }
             if d.editor.chrome.face != chrome.face { d.editor.chrome.face = chrome.face }
@@ -592,7 +612,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             item.state = ws.agentID == spec.id ? .on : .off
             item.image = Mark.image(spec, dark: NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua)
         case #selector(stop):
-            if case .idle = ws.phase { return ws.listener.isListening }
+            if case .idle = ws.phase { return ws.listener.isListening || ws.busy }
+        case #selector(toggleBrainstorm):
+            item.title = editor.chrome.brainstorm ? "Hide Brainstorm" : "Brainstorm"
+            return !editor.chrome.onboarding
         case #selector(ask), #selector(toggleTalk), #selector(rename), #selector(trash), #selector(save):
             return ws.current != nil
         case #selector(holdHint):
@@ -618,6 +641,9 @@ final class Desk: NSObject, NSWindowDelegate {
     let editor: EditorController
     let window: NSWindow
     let sidebar: NSSplitViewItem
+    let drawer: NSSplitViewItem
+    private let brainstormButton = NSButton()
+    private var collapse: NSKeyValueObservation?
     var overlay: NSView?
     var onClose: ((Desk) -> Void)?
 
@@ -634,7 +660,18 @@ final class Desk: NSObject, NSWindowDelegate {
         split.addSplitViewItem(side)
         let main = NSSplitViewItem(viewController: editor)
         main.titlebarSeparatorStyle = .none
+        main.minimumThickness = 360
         split.addSplitViewItem(main)
+        let brainstorm = NSHostingController(rootView: BrainstormDrawer(ws: ws, chrome: editor.chrome))
+        brainstorm.sizingOptions = []
+        let panel = NSSplitViewItem(inspectorWithViewController: brainstorm)
+        panel.minimumThickness = 320
+        panel.maximumThickness = 480
+        panel.canCollapse = true
+        panel.isCollapsed = true
+        panel.titlebarSeparatorStyle = .none
+        drawer = panel
+        split.addSplitViewItem(panel)
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1240, height: 820),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                           backing: .buffered, defer: false)
@@ -670,6 +707,42 @@ final class Desk: NSObject, NSWindowDelegate {
         accessory.view = holder
         accessory.layoutAttribute = .left
         window.addTitlebarAccessoryViewController(accessory)
+        brainstormButton.image = NSImage(systemSymbolName: "bubble.left.and.bubble.right", accessibilityDescription: "Brainstorm")
+        brainstormButton.target = self
+        brainstormButton.action = #selector(toggleBrainstorm)
+        brainstormButton.bezelStyle = .accessoryBarAction
+        brainstormButton.isBordered = false
+        brainstormButton.contentTintColor = Theme.soft
+        brainstormButton.toolTip = "Brainstorm (⇧⌘B)"
+        brainstormButton.frame = NSRect(x: 0, y: 0, width: 30, height: 28)
+        let trailing = NSView(frame: NSRect(x: 0, y: 0, width: 38, height: 28))
+        trailing.addSubview(brainstormButton)
+        let right = NSTitlebarAccessoryViewController()
+        right.view = trailing
+        right.layoutAttribute = .right
+        window.addTitlebarAccessoryViewController(right)
+        editor.chrome.drawer = { [weak self] open in self?.slide(open) }
+        collapse = panel.observe(\.isCollapsed) { [weak self] _, _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.editor.chrome.brainstorm = !self.drawer.isCollapsed
+            }
+        }
+    }
+
+    @objc private func toggleBrainstorm() {
+        editor.chrome.brainstorm.toggle()
+    }
+
+    private func slide(_ open: Bool) {
+        brainstormButton.contentTintColor = open ? Theme.accent : Theme.soft
+        if !open { editor.chrome.composing = false }
+        guard drawer.isCollapsed == open else { return }
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion || !window.isVisible {
+            drawer.isCollapsed = !open
+        } else {
+            drawer.animator().isCollapsed = !open
+        }
     }
 
     func windowWillClose(_ notification: Notification) {
@@ -907,12 +980,13 @@ final class EditorController: NSViewController {
             _ = ws.busy
             _ = chrome.commanding
             _ = chrome.searching
+            _ = chrome.brainstorm
         } onChange: { [weak self] in
             Task { @MainActor in
                 guard let self else { return }
                 self.title()
                 self.announce()
-                if !self.chrome.commanding, !self.chrome.searching, self.view.window?.firstResponder !== self.text {
+                if !self.chrome.commanding, !self.chrome.searching, !self.chrome.composing, self.view.window?.firstResponder !== self.text {
                     self.text.focus()
                 }
                 self.layoutNotes()
@@ -924,6 +998,7 @@ final class EditorController: NSViewController {
     }
 
     private func title() {
+        text.isHidden = ws.current == nil
         guard let window = view.window else { return }
         window.title = ws.current?.deletingPathExtension().lastPathComponent ?? ""
         window.representedURL = ws.current
@@ -1021,7 +1096,7 @@ final class EditorController: NSViewController {
                 send(notesOnly: true)
                 return nil
             }
-            if enter, mods.isEmpty, !chrome.commanding, case .failed = ws.phase, ws.action != nil {
+            if enter, mods.isEmpty, !chrome.commanding, !chrome.composing, case .failed = ws.phase, ws.action != nil {
                 ws.act()
                 return nil
             }
@@ -1032,6 +1107,10 @@ final class EditorController: NSViewController {
             if event.keyCode == 53 {
                 if toggled { toggled = false; holding = false; ws.cancelTurn(); return nil }
                 if chrome.commanding { chrome.commanding = false; return nil }
+                if chrome.composing, (view.window?.firstResponder as? NSView)?.isDescendant(of: text) != true {
+                    if ws.musing != nil { ws.cancelTurn() } else { chrome.brainstorm = false }
+                    return nil
+                }
                 switch ws.phase {
                 case .idle: break
                 case .thinking, .applying: ws.cancelTurn(); return nil
@@ -1055,7 +1134,7 @@ final class EditorController: NSViewController {
 
     func send(notesOnly: Bool = false) {
         let words = chrome.draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !words.isEmpty else { return }
+        guard !words.isEmpty, ws.musing == nil else { return }
         chrome.draft = ""
         chrome.commanding = false
         chrome.remember(words)
@@ -1163,7 +1242,6 @@ struct Sidebar: View {
     var settings: (Pane?) -> Void = { _ in }
     @State private var renaming: Note?
     @State private var name = ""
-    @State private var query = ""
     @State private var open = Set(Prefs.expanded)
 
     private func rename(_ note: Note) {
@@ -1172,20 +1250,27 @@ struct Sidebar: View {
     }
 
     private func place(_ note: Note) -> String {
-        let folder = note.url.deletingLastPathComponent().path.replacingOccurrences(of: ws.vault.path, with: "")
+        let folder = note.url.deletingLastPathComponent().standardizedFileURL.path.replacingOccurrences(of: ws.vault.standardizedFileURL.path, with: "")
         let place = folder.isEmpty ? ws.title : String(folder.dropFirst())
         return "\(place) · \(stamp(note.modified, short: true))"
     }
     @FocusState private var searchFocused: Bool
 
-    private var shown: [Note] {
-        let q = query.trimmingCharacters(in: .whitespaces)
-        guard !q.isEmpty else { return ws.notes }
-        let lower = q.lowercased()
-        return ws.notes.filter { $0.title.localizedStandardContains(q) }.sorted { a, b in
-            let pa = a.title.lowercased().hasPrefix(lower), pb = b.title.lowercased().hasPrefix(lower)
-            return pa != pb ? pa : a.modified > b.modified
+    private var searching: Bool { !chrome.query.trimmingCharacters(in: .whitespaces).isEmpty }
+
+    private func visit(_ url: URL) {
+        ws.open(url)
+        chrome.query = ""
+        chrome.searching = false
+    }
+
+    private func highlighted(_ snippet: String) -> AttributedString {
+        var text = AttributedString(snippet)
+        if let match = text.range(of: chrome.query.trimmingCharacters(in: .whitespaces), options: [.caseInsensitive, .diacriticInsensitive]) {
+            text[match].foregroundColor = Color.ink
+            text[match].backgroundColor = Color(nsColor: Theme.selection)
         }
+        return text
     }
 
     var body: some View {
@@ -1200,23 +1285,23 @@ struct Sidebar: View {
             .accessibilityAddTraits(.isHeader)
             HStack(spacing: 6) {
                 Image(systemName: "magnifyingglass").font(.system(size: 11)).foregroundStyle(Color.soft)
-                TextField("Search notes", text: $query)
+                TextField("Search notes", text: $chrome.query)
                     .textFieldStyle(.plain)
                     .font(.system(size: 12.5))
                     .focused($searchFocused)
                     .onSubmit {
-                        if let first = shown.first { ws.open(first.url) }
-                        query = ""
+                        if let first = ws.matches(chrome.query).first { visit(first.note.url) }
+                        chrome.query = ""
                         chrome.searching = false
                     }
                     .onExitCommand {
-                        query = ""
+                        chrome.query = ""
                         chrome.searching = false
                     }
-                if query.isEmpty {
+                if chrome.query.isEmpty {
                     Keycap("⌘P")
                 } else {
-                    Button { query = "" } label: { Image(systemName: "xmark.circle.fill").font(.system(size: 11)) }
+                    Button { chrome.query = "" } label: { Image(systemName: "xmark.circle.fill").font(.system(size: 11)) }
                         .buttonStyle(.plain).foregroundStyle(Color.soft).accessibilityLabel("Clear search")
                 }
             }
@@ -1236,34 +1321,35 @@ struct Sidebar: View {
                 .padding(.horizontal, 18)
                 .padding(.top, 10)
                 .padding(.bottom, 2)
+            let hits = ws.matches(chrome.query)
             List {
-                if query.trimmingCharacters(in: .whitespaces).isEmpty {
+                if !searching {
                     Branch(folder: Shelf(ws.notes, in: ws.vault), ws: ws, open: $open, rename: rename)
                 } else {
-                    ForEach(shown) { note in
-                        Button {
-                            ws.open(note.url)
-                            query = ""
-                            chrome.searching = false
-                        } label: {
+                    ForEach(hits) { hit in
+                        Button { visit(hit.note.url) } label: {
                             VStack(alignment: .leading, spacing: 1) {
-                                Text(note.title).font(.system(size: 13, weight: .medium)).foregroundStyle(Color.ink).lineLimit(1)
-                                Text(place(note)).font(.system(size: 11)).foregroundStyle(Color.soft).lineLimit(1)
+                                Text(hit.note.title).font(.system(size: 13, weight: .medium)).foregroundStyle(Color.ink).lineLimit(1)
+                                if let snippet = hit.snippet {
+                                    Text(highlighted(snippet)).font(.system(size: 11)).foregroundStyle(Color.soft).lineLimit(2)
+                                } else {
+                                    Text(place(hit.note)).font(.system(size: 11)).foregroundStyle(Color.soft).lineLimit(1)
+                                }
                             }
                             .padding(.vertical, 2)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .listRowBackground(Shade(on: note.url == ws.current))
+                        .listRowBackground(Shade(on: hit.note.url == ws.current))
                     }
                 }
             }
             .listStyle(.sidebar)
             .scrollContentBackground(.hidden)
             .overlay {
-                if shown.isEmpty, !query.isEmpty {
-                    Text("No notes match “\(query)”").font(.system(size: 12)).foregroundStyle(Color.soft)
+                if searching, hits.isEmpty, ws.found?.query == chrome.query.trimmingCharacters(in: .whitespaces) {
+                    Text("No notes match “\(chrome.query)”").font(.system(size: 12)).foregroundStyle(Color.soft).padding(.horizontal, 14)
                 }
             }
             if ws.lastReply != nil, ws.phase == .idle, !ws.margin.contains(where: \.reply) {
@@ -1281,6 +1367,8 @@ struct Sidebar: View {
             AgentBadge(ws: ws, settings: settings)
         }
         .background(Color.sheet)
+        .onChange(of: chrome.query, initial: true) { _, query in ws.search(query) }
+        .onChange(of: ws.notes) { ws.search(chrome.query) }
         .onChange(of: chrome.searching) { _, on in searchFocused = on }
         .onChange(of: open) { Prefs.expanded = Array(open) }
         .onChange(of: ws.current, initial: true) { _, url in
@@ -1473,6 +1561,7 @@ struct AgentBadge: View {
     @Environment(\.colorScheme) private var scheme
 
     private var state: (Color, String?) {
+        if ws.musing != nil { return (.accentInk, "Brainstorming") }
         switch ws.phase {
         case .listening: return (.accentInk, "Listening")
         case .thinking, .applying: return (.accentInk, "Working")

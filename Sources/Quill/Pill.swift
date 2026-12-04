@@ -27,7 +27,11 @@ struct Pill: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        Group {
+        VStack(spacing: 10) {
+            if shelved {
+                ProposalShelf(ws: ws)
+                    .transition(.opacity)
+            }
             if let key = shown {
                 surface
                     .id("pill")
@@ -37,8 +41,27 @@ struct Pill: View {
             }
         }
         .animation(reduceMotion ? nil : enter, value: shown == nil)
+        .animation(reduceMotion ? nil : enter, value: shelved)
         .padding(.bottom, 26)
         .frame(maxWidth: .infinity, alignment: .bottom)
+    }
+
+    private var shelved: Bool { !chrome.brainstorm && !chrome.commanding && !ws.proposals.isEmpty }
+
+    private var aside: Bool { ws.musing != nil && !chrome.brainstorm && ws.phase == .idle }
+
+    private var face: String {
+        if chrome.commanding { return "command" }
+        if chrome.coach != nil, ws.phase == .idle { return "coach" }
+        switch ws.phase {
+        case .idle: return aside ? "aside" : pending > 0 ? "review" : !ws.learned.isEmpty ? "learned" : "hint"
+        case .listening: return "listening"
+        case .thinking, .applying: return "thinking"
+        case .said(let s): return "said" + s
+        case .done: return pending > 0 ? "review" : "done"
+        case .decided(let s): return pending > 0 ? "review" : "decided" + s
+        case .failed(let s): return "failed" + s
+        }
     }
 
     private var pending: Int { ws.review.hunks.count }
@@ -47,7 +70,7 @@ struct Pill: View {
         if chrome.commanding { return "command" }
         if chrome.coach != nil, ws.phase == .idle { return "coach" }
         switch ws.phase {
-        case .idle: return pending > 0 ? "review\(pending)" : !ws.learned.isEmpty ? "learned" : chrome.hinting ? "hint" : nil
+        case .idle: return aside ? "aside" : pending > 0 ? "review\(pending)" : !ws.learned.isEmpty ? "learned" : chrome.hinting && ws.proposals.isEmpty ? "hint" : nil
         case .listening: return "listening"
         case .thinking(let a, _): return "thinking" + a
         case .applying(let n): return "applying\(n)"
@@ -59,7 +82,12 @@ struct Pill: View {
     }
 
     private var surface: some View {
-        content
+        ZStack {
+            content
+                .id(face)
+                .transition(.asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.16).delay(reduceMotion ? 0 : 0.07)),
+                                        removal: .opacity.animation(.linear(duration: reduceMotion ? 0 : 0.05))))
+        }
             .padding(.horizontal, 18)
             .padding(.vertical, 12)
             .frame(minHeight: 44)
@@ -76,7 +104,7 @@ struct Pill: View {
         } else {
             switch ws.phase {
             case .idle:
-                if pending > 0 { reviewRow } else if !ws.learned.isEmpty { learned } else { hint }
+                if aside { musing } else if pending > 0 { reviewRow } else if !ws.learned.isEmpty { learned } else { hint }
             case .listening(let text):
                 listening(text)
             case .thinking(let activity, let words):
@@ -124,6 +152,18 @@ struct Pill: View {
         }
         .padding(.vertical, 4)
         .frame(width: 400, alignment: .leading)
+    }
+
+    private var musing: some View {
+        HStack(spacing: 12) {
+            Presence()
+            Text("Brainstorming").font(.voice(17)).foregroundStyle(Color.ink)
+            Rectangle().fill(Color(nsColor: Theme.rule)).frame(width: 1, height: 16)
+            Button("Stop") { ws.cancelTurn() }.buttonStyle(.plain).foregroundStyle(Color.soft).help("Stop (⌘.)")
+            Button("Show") { chrome.brainstorm = true }.buttonStyle(.plain).foregroundStyle(Color.accentInk).help("Open Brainstorm (⇧⌘B)")
+        }
+        .font(.system(size: 12.5, weight: .medium))
+        .fixedSize()
     }
 
     private var hint: some View {
@@ -362,7 +402,18 @@ struct Pill: View {
                 Keycap(chrome.option ? "⌥↩" : "↩").opacity(chrome.draft.isEmpty ? 0.4 : 1)
             }
             .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: chrome.option)
-            Reading(ws: ws, chrome: chrome).padding(.leading, 23).padding(.top, 2)
+            HStack(spacing: 8) {
+                Reading(ws: ws, chrome: chrome)
+                Spacer(minLength: 0)
+                if ws.musing != nil {
+                    Text("Brainstorm is still replying. ⌘. stops it.").font(.system(size: 11)).foregroundStyle(Color.soft).lineLimit(1)
+                } else {
+                    Depth(effort: $ws.effort, subject: "edit")
+                }
+            }
+            .frame(width: 474)
+            .padding(.leading, 23)
+            .padding(.top, 2)
         }
         .onAppear { focused = true }
     }
@@ -456,6 +507,7 @@ struct Reading: View {
         }
         .font(.system(size: 11, weight: .medium))
         .frame(maxWidth: 470, alignment: .leading)
+        .layoutPriority(1)
     }
 }
 

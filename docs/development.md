@@ -102,6 +102,8 @@ The script signs the app, builds `build/Quill.dmg`, sends the DMG to Apple for n
 |---|---|
 | The notes folder | Your notes, `Welcome.md`, and `Voice.md`, the voice guide Quill distills from your edits |
 | `~/Library/Application Support/Quill/desk` | Each co-writer's working copy of a note |
+| `~/Library/Application Support/Quill/brainstorm` | One Brainstorm conversation per note, as JSON |
+| `assets` beside a note | Images you paste or drop into that note |
 | `~/Library/Application Support/Quill/turns.jsonl` | One line per request: the request, the co-writer, held phrases, and what happened to each edit |
 | `~/Library/Application Support/Quill/events.jsonl` | One line per event, such as the first edit or a distill |
 | `~/Library/Application Support/Quill/distill` | The working folder for distilling `Voice.md` |
@@ -123,6 +125,8 @@ The script signs the app, builds `build/Quill.dmg`, sends the DMG to Apple for n
 
 ## How an edit works
 
-Each co-writer edits a working copy of the note in the support folder. Quill compares the copy with the note and plays each difference into the editor as a pending change. When several co-writers answer, Quill merges their copies line by line before review. Quill checks each answer for stock AI phrases. If it finds one, it asks the co-writer to rewrite once.
+Each co-writer edits a working copy of the note in the support folder. Quill compares the copy with the note and plays each difference into the editor as a pending change. When several co-writers answer, Quill merges their copies line by line before review. When **Prose polish** is on, Quill checks each edit for stock AI phrases and dashes. If it finds one, it asks the co-writer to rewrite once. Brainstorm replies are never checked.
+
+A co-writer can propose new Markdown files. Quill holds each proposal in the window and writes it into the notes folder only after you press **Create file**. It rejects a path that leaves the folder and never overwrites a file.
 
 Design notes are in [`design`](design). Plans are in [`plans`](plans).
