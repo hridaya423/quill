@@ -1,12 +1,13 @@
 import { ChangeSet, Compartment, EditorSelection, EditorState, StateEffect, Transaction } from '@codemirror/state';
 import { EditorView, drawSelection, dropCursor, keymap } from '@codemirror/view';
-import { defaultKeymap, history, indentWithTab, invertedEffects, isolateHistory, redo, undo } from '@codemirror/commands';
+import { defaultKeymap, history, indentLess, indentMore, invertedEffects, isolateHistory, redo, undo } from '@codemirror/commands';
 import { autocompletion, closeBrackets, closeBracketsKeymap, completionKeymap, type CompletionContext } from '@codemirror/autocomplete';
-import { bracketMatching, codeFolding, foldKeymap, forceParsing, indentOnInput } from '@codemirror/language';
-import { SearchQuery, findNext, findPrevious, getSearchQuery, openSearchPanel, search, searchKeymap, setSearchQuery } from '@codemirror/search';
-import { lintKeymap } from '@codemirror/lint';
+import { bracketMatching, codeFolding, foldKeymap, indentOnInput, syntaxTree } from '@codemirror/language';
+import { SearchQuery, findNext, findPrevious, getSearchQuery, openSearchPanel, search, searchKeymap, searchPanelOpen, setSearchQuery } from '@codemirror/search';
 import { markdown } from '@codemirror/lang-markdown';
+import { languages } from '@codemirror/language-data';
 import { GFM } from '@lezer/markdown';
+import type { SyntaxNode } from '@lezer/common';
 import {
   blockQuoteExtension,
   bulletListExtension,
@@ -30,16 +31,22 @@ import { obsidian } from './syntax';
 import { dispatchPinned } from './pin';
 import { blocks, forgetEmbeds, startAfterProperties, nested, nestedBlocks, preload, reborn, refresh, reviewRanges, setEmbeds, track, type Payload } from './blocks';
 import { ornaments } from './ornaments';
-import { review, setHunks, setCard, pending, type HunkSpec, type CardSpec } from './review';
+import { review, setHunks, setCard, pending, resetReview, type HunkSpec, type CardSpec } from './review';
 import { notes, setNotes, setTint, type NoteSpec } from './notes';
 import { stage, presenceTracker, present, sweep, play, land } from './stage';
 import { post, step, type Edit, type Step } from './bridge';
 import { heading, wrap } from './format';
 import { outline } from './outline';
+import { code } from './code';
+import { matches } from './matches';
+import { bridgeFiles } from './files';
 
 let generation = 0;
 let version = 0;
 let log: ChangeSet[] = [];
+let floor = 0;
+const longest = 600;
+const retained = 400;
 let titles: string[] = [];
 let scrolling = 0;
 let lastSteps: Step[] = [];
@@ -47,15 +54,29 @@ let waiting: Record<string, Payload> | null = null;
 let held: Record<string, unknown>[] | null = null;
 
 function mapped(edits: Edit[], base: number): ChangeSet {
-  const length = base < log.length ? log[base].length : view.state.doc.length;
-  let set = ChangeSet.of(edits.map(([from, to, insert]) => ({ from, to, insert })), length);
-  for (const cs of log.slice(base)) set = set.map(cs);
+  const later = since(base);
+  const length = later.length ? later[0].length : view.state.doc.length;
+  const within = (pos: number) => Math.min(pos, length);
+  let set = ChangeSet.of(edits.map(([from, to, insert]) => ({ from: within(from), to: within(to), insert })), length);
+  for (const cs of later) set = set.map(cs);
   return set;
 }
 
+function since(base: number) {
+  return log.slice(Math.max(0, base - floor));
+}
+
 function mapPos(pos: number, base: number, assoc = 1) {
-  for (const cs of log.slice(base)) pos = cs.mapPos(pos, assoc);
+  const later = since(base);
+  if (later.length) pos = Math.min(pos, later[0].length);
+  for (const cs of later) pos = cs.mapPos(pos, assoc);
   return Math.min(pos, view.state.doc.length);
+}
+
+function prune() {
+  if (held || log.length <= longest) return;
+  floor += log.length - retained;
+  log.splice(0, log.length - retained);
 }
 
 function send(m: Record<string, unknown>) {
@@ -76,6 +97,7 @@ const bridge = EditorView.updateListener.of((u) => {
   if (u.docChanged) {
     log.push(u.changes);
     version += 1;
+    prune();
     const changes: Edit[] = [];
     u.changes.iterChanges((fromA, toA, _fromB, _toB, inserted) => changes.push([fromA, toA, inserted.toString()]));
     send({ type: 'change', generation, version, changes, steps, kind, anchor, head });
@@ -113,7 +135,21 @@ function complete(context: CompletionContext) {
   };
 }
 
-const language = markdown({ extensions: [GFM, prosemarkMarkdownSyntaxExtensions, obsidian] });
+const language = markdown({ codeLanguages: languages, extensions: [GFM, prosemarkMarkdownSyntaxExtensions, obsidian] });
+
+function indentable(state: EditorState) {
+  return state.selection.ranges.some((r) => {
+    if (!r.empty && state.doc.lineAt(r.from).number !== state.doc.lineAt(r.to).number) return true;
+    const line = state.doc.lineAt(r.head);
+    const at = line.from + /^\s*/.exec(line.text)![0].length;
+    return ([1, -1] as const).some((side) => {
+      for (let node: SyntaxNode | null = syntaxTree(state).resolveInner(at, side); node; node = node.parent) {
+        if (/^(ListItem|Blockquote|FencedCode|CodeBlock)$/.test(node.name)) return true;
+      }
+      return false;
+    });
+  });
+}
 
 const setup = [
   defaultHideExtensions,
@@ -140,10 +176,10 @@ const setup = [
     ...searchKeymap,
     ...foldKeymap,
     ...completionKeymap,
-    ...lintKeymap,
-    indentWithTab,
+    { key: 'Tab', run: (v) => indentable(v.state) && indentMore(v), shift: (v) => indentable(v.state) && indentLess(v) },
   ]),
   codeFolding(),
+  code,
 ];
 
 nested(() => [language, setup, nestedBlocks, ornaments(() => {}), prosemarkBaseThemeSetup(), EditorView.lineWrapping]);
@@ -153,6 +189,8 @@ const extensions = [
   language,
   setup,
   search({ top: true }),
+  matches,
+  bridgeFiles(() => generation),
   EditorState.phrases.of({ next: 'Next', previous: 'Previous', all: 'All', 'match case': 'Match case', regexp: 'Regex', 'by word': 'Whole word', replace: 'Replace', 'replace all': 'Replace all', close: 'Close' }),
   blocks,
   history(),
@@ -206,7 +244,7 @@ function travel(v: EditorView, back: boolean) {
   const turn = lastSteps.find((s) => s.group !== undefined)?.group;
   if (turn === undefined) return true;
   for (;;) {
-    const mark = { log: log.length, version };
+    const mark = version;
     held = [];
     lastSteps = [];
     const moved = go(v);
@@ -215,8 +253,8 @@ function travel(v: EditorView, back: boolean) {
     const sent = held;
     held = null;
     if (!same) {
-      log.length = mark.log;
-      version = mark.version;
+      log.length = Math.max(0, mark - floor);
+      version = mark;
       break;
     }
     sent.forEach(post);
@@ -236,10 +274,13 @@ const quill = {
   view,
   load(text: string, gen: number, anchor = 0, top = 0, shift = 0) {
     land(view, false);
+    present(view, null);
+    resetReview();
     view.contentDOM.style.removeProperty('--nudge');
     generation = gen;
     version = 0;
     log = [];
+    floor = 0;
     forgetEmbeds();
     reborn();
     preload(text);
@@ -304,8 +345,15 @@ const quill = {
   wrap(marker: string) { wrap(view, marker); },
   heading(level: number) { heading(view, level); },
   focus() { view.focus(); },
+  insert(text: string) {
+    land(view, true);
+    view.dispatch(view.state.replaceSelection(text), { scrollIntoView: true, userEvent: 'input.paste' });
+  },
   find(action: string) {
-    document.documentElement.dataset.find = action === 'replace' ? 'replace' : 'find';
+    const root = document.documentElement.dataset;
+    const replacing = root.find === 'replace' && searchPanelOpen(view.state);
+    if (action === 'replace') root.find = 'replace';
+    else if (action === 'show' || !replacing) root.find = 'find';
     if (action === 'show' || action === 'replace') {
       openSearchPanel(view);
       return;
@@ -321,77 +369,6 @@ const quill = {
   face(name: string) {
     document.documentElement.dataset.face = name;
     view.dispatch({ selection: view.state.selection });
-  },
-  audit() {
-    forceParsing(view, view.state.doc.length, 10000);
-    const patterns: [string, RegExp][] = [
-      ['wikilink', /\[\[|\]\]/],
-      ['callout', /\[![\w-]+\]/],
-      ['highlight', /==/],
-      ['comment', /%%/],
-      ['math', /\$\$|(?<![\w\\$])\$[^\s$][^$\n]*?[^\s\\$]\$(?!\d)/],
-      ['block id', /\s\^[A-Za-z0-9-]+\s*$/],
-      ['footnote', /\[\^[^\]]+\]/],
-      ['html', /<\/?[a-z][a-z0-9-]*(\s[^>]*)?\/?>/i],
-      ['rule', /^\s*(---|\*\*\*|___)\s*$/],
-      ['heading', /^#{1,6}\s/],
-      ['emphasis', /\*\*|(?<![\w*])\*(?=\S)[^*]+\*(?![\w*])|~~/],
-      ['link', /\]\(|\]\[/],
-      ['quote', /^\s*>/],
-      ['fence', /^\s*(```|~~~)/],
-      ['image', /!\[/],
-    ];
-    const found = new Map<string, { kind: string; text: string }>();
-    const s = view.scrollDOM;
-    const wait = () => { (view as any).measure(); (view as any).measure(); };
-    const caretLine = view.state.doc.lineAt(view.state.selection.main.head).number;
-    const scan = () => {
-      for (const line of Array.from(view.dom.querySelectorAll('.cm-line')) as HTMLElement[]) {
-        if (line.closest('.cm-fenced-code-line') || line.classList.contains('cm-fenced-code-line')) continue;
-        const nestedLine = !!line.closest('.cm-embed-body');
-        let key = '';
-        if (!nestedLine) {
-          let n = 0;
-          try { n = view.state.doc.lineAt(view.posAtDOM(line)).number; } catch { continue; }
-          if (n === caretLine) continue;
-          key = `L${n}`;
-        } else {
-          key = `E${line.textContent}`;
-        }
-        const clone = line.cloneNode(true) as HTMLElement;
-        for (const el of Array.from(clone.querySelectorAll('.cm-hidden-token, .cm-transparent-token, .cm-inline-code, .cm-math, .cm-diagram, .cm-code-block-info, img, svg, .katex'))) el.remove();
-        const text = clone.textContent ?? '';
-        for (const [kind, re] of patterns) {
-          if (re.test(text)) found.set(`${key}:${kind}`, { kind, text: text.slice(0, 160) });
-        }
-      }
-    };
-    s.scrollTop = 0;
-    wait();
-    for (let guard = 0; guard < 400; guard++) {
-      scan();
-      if (s.scrollTop + s.clientHeight >= s.scrollHeight - 2) break;
-      s.scrollTop += s.clientHeight * 0.8;
-      wait();
-    }
-    const errors = Array.from(view.dom.querySelectorAll('.cm-diagram-note, .cm-math-error')).map((e) => (e as HTMLElement).textContent || (e as HTMLElement).title).filter(Boolean);
-    return JSON.stringify({ raw: [...found.entries()].map(([k, v]) => ({ at: k.split(':')[0], ...v })), errors });
-  },
-  bench(n = 300, at = view.state.selection.main.head) {
-    const times: number[] = [];
-    const start = at;
-    const begin = performance.now();
-    for (let i = 0; i < n; i++) {
-      const t = performance.now();
-      view.dispatch({ changes: { from: at, insert: i % 7 === 6 ? ' ' : 'a' }, selection: { anchor: at + 1 }, userEvent: 'input.type' });
-      at += 1;
-      view.contentDOM.getBoundingClientRect();
-      times.push(performance.now() - t);
-    }
-    const mean = (performance.now() - begin) / n;
-    view.dispatch({ changes: { from: start, to: at }, selection: { anchor: start } });
-    times.sort((a, b) => a - b);
-    return { mean: Math.round(mean * 1000) / 1000, p50: times[Math.floor(n / 2)], p95: times[Math.floor(n * 0.95)], max: times[n - 1] };
   },
 };
 

@@ -61,6 +61,65 @@ func shoot(_ page: Page, _ path: String) async throws {
 @Suite(.serialized) struct Audit {
     nonisolated static let root = ProcessInfo.processInfo.environment["QUILL_AUDIT"]
 
+    static let script = #"""
+        const view = quill.view;
+        const patterns = [
+          ['wikilink', /\[\[|\]\]/],
+          ['callout', /\[![\w-]+\]/],
+          ['highlight', /==/],
+          ['comment', /%%/],
+          ['math', /\$\$|(?<![\w\\$])\$[^\s$][^$\n]*?[^\s\\$]\$(?!\d)/],
+          ['block id', /\s\^[A-Za-z0-9-]+\s*$/],
+          ['footnote', /\[\^[^\]]+\]/],
+          ['html', /<\/?[a-z][a-z0-9-]*(\s[^>]*)?\/?>/i],
+          ['rule', /^\s*(---|\*\*\*|___)\s*$/],
+          ['heading', /^#{1,6}\s/],
+          ['emphasis', /\*\*|(?<![\w*])\*(?=\S)[^*]+\*(?![\w*])|~~/],
+          ['link', /\]\(|\]\[/],
+          ['quote', /^\s*>/],
+          ['fence', /^\s*(```|~~~)/],
+          ['image', /!\[/],
+        ];
+        const found = new Map();
+        const s = view.scrollDOM;
+        const wait = async () => {
+          view.measure();
+          await new Promise((done) => setTimeout(done, 30));
+          view.measure();
+        };
+        const caretLine = view.state.doc.lineAt(view.state.selection.main.head).number;
+        const scan = () => {
+          for (const line of view.dom.querySelectorAll('.cm-line')) {
+            if (line.closest('.cm-fenced-code-line') || line.classList.contains('cm-fenced-code-line')) continue;
+            let key = '';
+            if (!line.closest('.cm-embed-body')) {
+              let n = 0;
+              try { n = view.state.doc.lineAt(view.posAtDOM(line)).number; } catch { continue; }
+              if (n === caretLine) continue;
+              key = `L${n}`;
+            } else {
+              key = `E${line.textContent}`;
+            }
+            const clone = line.cloneNode(true);
+            for (const el of clone.querySelectorAll('.cm-hidden-token, .cm-transparent-token, .cm-inline-code, .cm-math, .cm-diagram, .cm-code-block-info, img, svg, .katex')) el.remove();
+            const text = clone.textContent ?? '';
+            for (const [kind, re] of patterns) {
+              if (re.test(text)) found.set(`${key}:${kind}`, { kind, text: text.slice(0, 160) });
+            }
+          }
+        };
+        s.scrollTop = 0;
+        await wait();
+        for (let guard = 0; guard < 400; guard++) {
+          scan();
+          if (s.scrollTop + s.clientHeight >= s.scrollHeight - 2) break;
+          s.scrollTop += s.clientHeight * 0.8;
+          await wait();
+        }
+        const errors = [...view.dom.querySelectorAll('.cm-diagram-note, .cm-math-error')].map((e) => e.textContent || e.title).filter(Boolean);
+        return JSON.stringify({ raw: [...found.entries()].map(([k, v]) => ({ at: k.split(':')[0], ...v })), errors });
+        """#
+
     @Test(.enabled(if: root != nil)) func everyPage() async throws {
         let root = URL(fileURLWithPath: Self.root!)
         let out = URL(fileURLWithPath: ProcessInfo.processInfo.environment["QUILL_AUDIT_OUT"] ?? NSTemporaryDirectory() + "audit.jsonl")
@@ -89,7 +148,7 @@ func shoot(_ page: Page, _ path: String) async throws {
             page.embeds(found, early: true)
             page.load(text, caret: (text as NSString).length)
             try await Task.sleep(for: .milliseconds(350))
-            let result = try await page.callAsyncJavaScript("return quill.audit()", contentWorld: .page) as? String ?? "{}"
+            let result = try await page.callAsyncJavaScript(Self.script, contentWorld: .page) as? String ?? "{}"
             let rel = String(file.path.dropFirst(root.path.count + 1))
             lines.append("{\"page\": \(String(data: try JSONEncoder().encode(rel), encoding: .utf8)!), \"result\": \(result)}")
             if result.contains("\"kind\"") { dirty += 1 }

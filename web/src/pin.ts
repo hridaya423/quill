@@ -32,9 +32,13 @@ function blockAt(view: EditorView, from: number) {
 }
 
 function top(view: EditorView, anchor: Anchor): number | null {
-  if ('block' in anchor) return blockAt(view, anchor.block)?.getBoundingClientRect().top ?? null;
-  if (anchor.pos > view.state.doc.length) return null;
-  const c = view.coordsAtPos(anchor.pos, 1) ?? view.coordsAtPos(anchor.pos, -1);
+  const pos = 'block' in anchor ? anchor.block : anchor.pos;
+  if ('block' in anchor) {
+    const el = blockAt(view, anchor.block);
+    if (el) return el.getBoundingClientRect().top;
+  }
+  if (pos > view.state.doc.length) return null;
+  const c = view.coordsAtPos(pos, 1) ?? view.coordsAtPos(pos, -1);
   return c ? c.top : null;
 }
 

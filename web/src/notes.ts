@@ -1,6 +1,7 @@
 import { StateEffect, StateField, type Range } from '@codemirror/state';
-import { Decoration, EditorView, ViewPlugin, type ViewUpdate } from '@codemirror/view';
+import { Decoration, EditorView, ViewPlugin, WidgetType, type ViewUpdate } from '@codemirror/view';
 import { local, place, post } from './bridge';
+import { blockEnd, claimed, onSettle, textBox, watch } from './layout';
 
 export type NoteSpec = { id: number; from: number; to: number; lens: string | null; note: string; reply?: boolean };
 type Notes = { list: NoteSpec[]; active: number | null; busy: boolean };
@@ -25,6 +26,51 @@ const field = StateField.define<Notes>({
     EditorView.editorAttributes.compute([f], (state) => ({ class: state.field(f).list.length ? 'cm-with-notes' : '' })),
   ],
 });
+
+const setRooms = StateEffect.define<ReadonlyMap<number, number>>();
+
+const rooms = StateField.define<ReadonlyMap<number, number>>({
+  create: () => new Map(),
+  update(value, tr) {
+    for (const e of tr.effects) if (e.is(setRooms)) return e.value;
+    return value;
+  },
+});
+
+class Room extends WidgetType {
+  constructor(readonly height: number) {
+    super();
+  }
+
+  eq(other: Room) {
+    return other.height === this.height;
+  }
+
+  toDOM() {
+    const el = document.createElement('div');
+    el.className = 'cm-note-room';
+    el.style.height = `${this.height}px`;
+    return el;
+  }
+
+  get estimatedHeight() {
+    return this.height;
+  }
+}
+
+const below = EditorView.decorations.compute([field, rooms], (state) => {
+  const heights = state.field(rooms);
+  const lines = new Map<number, number>();
+  for (const n of state.field(field).list) {
+    const height = heights.get(n.id);
+    if (height === undefined) continue;
+    const at = blockEnd(state, n.to);
+    lines.set(at, (lines.get(at) ?? 0) + height);
+  }
+  return Decoration.set([...lines].map(([at, height]) => Decoration.widget({ widget: new Room(height), block: true, side: 2 }).range(at)), true);
+});
+
+const same = (a: ReadonlyMap<number, number>, b: ReadonlyMap<number, number>) => a.size === b.size && [...a].every(([id, h]) => b.get(id) === h);
 
 function card(note: NoteSpec) {
   const el = document.createElement('div');
@@ -68,14 +114,23 @@ function card(note: NoteSpec) {
 const margin = ViewPlugin.fromClass(
   class {
     cards = new Map<number, HTMLElement>();
+    gone = false;
+    unwatch: () => void;
+    unsettle: () => void;
 
     constructor(readonly view: EditorView) {
+      this.unwatch = watch(view, () => {
+        if (this.cards.size) this.measure();
+      });
+      this.unsettle = onSettle(view, () => {
+        if (this.cards.size) this.measure();
+      });
       this.sync();
     }
 
     update(u: ViewUpdate) {
       if (u.startState.field(field) !== u.state.field(field)) this.sync();
-      else if (this.cards.size && (u.geometryChanged || u.viewportChanged)) this.measure();
+      else if (this.cards.size && (u.geometryChanged || u.viewportChanged || u.docChanged || u.startState.field(rooms) !== u.state.field(rooms))) this.measure();
     }
 
     sync() {
@@ -91,6 +146,7 @@ const margin = ViewPlugin.fromClass(
         let el = this.cards.get(note.id);
         if (!el) {
           el = card(note);
+          el.hidden = true;
           this.view.scrollDOM.appendChild(el);
           this.cards.set(note.id, el);
         }
@@ -105,33 +161,64 @@ const margin = ViewPlugin.fromClass(
     }
 
     measure() {
-      const { list } = this.view.state.field(field);
       this.view.requestMeasure({
+        key: this,
         read: (view) => {
-          const content = view.contentDOM.getBoundingClientRect();
-          const pad = parseFloat(getComputedStyle(view.contentDOM).paddingRight) || 0;
-          return {
-            x: content.right - pad + 40,
-            tops: list.map((n) => view.coordsAtPos(n.from, 1)?.top ?? null),
-            heights: list.map((n) => this.cards.get(n.id)?.offsetHeight ?? 0),
-          };
+          const box = textBox(view);
+          const room = box.edge - box.right - 52;
+          const side = room >= 150;
+          const length = view.state.doc.length;
+          const list = [...view.state.field(field).list].sort((a, b) => a.from - b.from || a.id - b.id);
+          const spots = list.map((n) => {
+            const start = view.coordsAtPos(Math.min(n.from, length), 1);
+            if (!start) return { id: n.id, top: null };
+            if (side) return { id: n.id, top: start.top + 4 };
+            const end = view.coordsAtPos(blockEnd(view.state, n.to), -1) ?? start;
+            return { id: n.id, top: end.bottom + 8 };
+          });
+          return { side, spots, x: side ? box.right + 40 : box.left, width: side ? Math.min(220, room) : Math.min(300, box.right - box.left) };
         },
         write: (m, view) => {
+          for (const spot of m.spots) {
+            const el = this.cards.get(spot.id);
+            if (!el) continue;
+            el.hidden = spot.top === null;
+            el.classList.toggle('cm-note-boxed', !m.side);
+            el.style.width = `${m.width}px`;
+          }
+          const band = claimed(view);
+          const known = view.state.field(rooms);
+          const next = new Map<number, number>();
           let floor = -Infinity;
-          list.forEach((n, i) => {
-            const el = this.cards.get(n.id);
-            const top = m.tops[i];
-            if (!el || top === null) return;
-            const at = local(view.scrollDOM, { left: m.x, top: top + 4 });
-            const y = Math.max(at.top, floor);
+          for (const spot of m.spots) {
+            const el = this.cards.get(spot.id);
+            if (!el) continue;
+            if (spot.top === null) {
+              const kept = known.get(spot.id);
+              if (!m.side && kept !== undefined) next.set(spot.id, kept);
+              continue;
+            }
+            const height = el.offsetHeight;
+            const at = local(view.scrollDOM, { left: m.x, top: spot.top });
+            let y = Math.max(at.top, floor);
+            if (band && y < band.bottom + 12 && y + height > band.top - 12) y = band.bottom + 12;
             place(el, at.left, y);
-            floor = y + m.heights[i] + 14;
-          });
+            floor = y + height + (m.side ? 14 : 10);
+            if (!m.side) next.set(spot.id, height + 12);
+          }
+          if (!same(known, next)) {
+            queueMicrotask(() => {
+              if (!this.gone) view.dispatch({ effects: setRooms.of(next) });
+            });
+          }
         },
       });
     }
 
     destroy() {
+      this.gone = true;
+      this.unwatch();
+      this.unsettle();
       for (const el of this.cards.values()) el.remove();
     }
   },
@@ -152,4 +239,4 @@ const tint = StateField.define<{ from: number; to: number } | null>({
     }),
 });
 
-export const notes = [field, margin, tint];
+export const notes = [field, rooms, below, margin, tint];

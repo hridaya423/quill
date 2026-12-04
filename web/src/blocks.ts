@@ -7,6 +7,7 @@ import { parser as yaml } from '@lezer/yaml';
 import { post } from './bridge';
 import { rebuilds } from './incremental';
 import { library, need, onLoaded, type Library, type PeleResult } from './lazy';
+import { tableElement, tableModel, type TableModel } from './table';
 
 type Fold = {
   nodePath: string;
@@ -220,6 +221,22 @@ function blockAt(view: EditorView, el: HTMLElement) {
   return node && node.name !== 'Document' ? node : null;
 }
 
+function sanitized(svg: string) {
+  const holder = document.createElement('template');
+  holder.innerHTML = svg;
+  for (const el of Array.from(holder.content.querySelectorAll('*'))) {
+    const animates = el.getAttribute('attributeName')?.trim() ?? '';
+    if (/^(script|foreignobject)$/i.test(el.localName) || /^(on|(xlink:)?href$)/i.test(animates)) {
+      el.remove();
+      continue;
+    }
+    for (const attr of Array.from(el.attributes)) {
+      if (/^on/i.test(attr.name) || /^javascript:/i.test(attr.value.replace(/[\u0000- ]/g, ''))) el.removeAttributeNode(attr);
+    }
+  }
+  return holder.content;
+}
+
 class Diagram extends WidgetType {
   constructor(readonly source: string, readonly from: number, readonly editing: boolean, readonly ready: boolean, readonly changed: boolean) {
     super();
@@ -290,7 +307,7 @@ class Diagram extends WidgetType {
       }
     }
     if (shown && el.dataset.svg !== String(shown.svg.length) + hash(shown.svg)) {
-      figure.innerHTML = shown.svg;
+      figure.replaceChildren(sanitized(shown.svg));
       el.dataset.svg = String(shown.svg.length) + hash(shown.svg);
       el.dataset.source = this.source;
       const svg = figure.querySelector('svg');
@@ -384,6 +401,54 @@ const mermaid = fold({
     const widget = new Diagram(source, node.from, editing, !!library('pele'), overlapsChange(state, node.from, node.to));
     if (editing) return Decoration.widget({ widget, block: true, side: -1 }).range(node.from);
     return Decoration.replace({ widget, block: true }).range(node.from, node.to);
+  },
+});
+
+class TableView extends WidgetType {
+  constructor(readonly model: TableModel, readonly source: string, readonly changed: boolean) {
+    super();
+  }
+
+  eq(o: TableView) {
+    return o.source === this.source && o.changed === this.changed;
+  }
+
+  get estimatedHeight() {
+    return measured.get(`t${this.source}`) ?? (this.model.body.length + 1) * 36 + 12;
+  }
+
+  toDOM(view: EditorView) {
+    const el = document.createElement('div');
+    el.className = this.changed ? 'cm-table cm-table-changed' : 'cm-table';
+    el.dataset.block = '';
+    el.setAttribute('contenteditable', 'false');
+    el.appendChild(tableElement(this.model));
+    remember(view, el, `t${this.source}`);
+    return el;
+  }
+
+  ignoreEvent() {
+    return false;
+  }
+}
+
+const tables = fold({
+  nodePath: 'Table',
+  keepDecorationOnUnfold: true,
+  buildDecorations: (state: EditorState, ref: SyntaxNodeRef) => {
+    const node = ref.node;
+    if (node.parent?.name !== 'Document') return;
+    const first = state.doc.lineAt(node.from);
+    const last = state.doc.lineAt(node.to);
+    if (touched(state, first.from, last.to)) {
+      const out: Range<Decoration>[] = [];
+      for (let n = first.number; n <= last.number; n++) out.push(Decoration.line({ class: 'cm-table-source' }).range(state.doc.line(n).from));
+      return out;
+    }
+    const model = tableModel(state, node);
+    if (!model) return;
+    const widget = new TableView(model, state.doc.sliceString(node.from, node.to), overlapsChange(state, node.from, node.to));
+    return Decoration.replace({ widget, block: true }).range(first.from, last.to);
   },
 });
 
@@ -1156,6 +1221,13 @@ const clicks = EditorView.domEventHandlers({
       post({ type: 'note', title: inner.dataset.note });
       return true;
     }
+    const cellLink = target.closest('.cm-table-link, .cm-table .cm-wikilink') as HTMLElement | null;
+    if (cellLink) {
+      event.preventDefault();
+      if (cellLink.dataset.url) post({ type: 'link', url: cellLink.dataset.url });
+      else if (cellLink.dataset.note) post({ type: 'note', title: cellLink.dataset.note });
+      return true;
+    }
     const link = target.closest('.cm-html a[href]') as HTMLAnchorElement | null;
     if (link) {
       event.preventDefault();
@@ -1163,7 +1235,7 @@ const clicks = EditorView.domEventHandlers({
       return true;
     }
     if (target.closest('.cm-html summary')) return false;
-    const block = target.closest('.cm-diagram, .cm-math-display, .cm-properties, .cm-embed-block, .cm-comment-block, .cm-html') as HTMLElement | null;
+    const block = target.closest('.cm-diagram, .cm-math-display, .cm-properties, .cm-embed-block, .cm-comment-block, .cm-html, .cm-table') as HTMLElement | null;
     if (!block) return false;
     if (block.classList.contains('cm-embed-block') && block.querySelector('video, audio') && target.closest('video, audio')) return false;
     event.preventDefault();
@@ -1173,6 +1245,10 @@ const clicks = EditorView.domEventHandlers({
     if (node?.name === 'FencedCode') anchorPos = Math.min(view.state.doc.lineAt(node.from).to + 1, node.to);
     else if (node?.name === 'Frontmatter') anchorPos = Math.min(view.state.doc.lineAt(node.from).to + 1, node.to);
     else if (node?.name === 'Math') anchorPos = Math.min(node.from + 2, node.to);
+    else if (block.classList.contains('cm-table')) {
+      const cell = target.closest<HTMLElement>('[data-at]');
+      anchorPos = Math.min(pos + Number(cell?.dataset.at ?? 0), view.state.doc.length);
+    }
     else if (block.classList.contains('cm-embed-block')) {
       const line = view.state.doc.lineAt(pos);
       anchorPos = line.to;
@@ -1191,7 +1267,7 @@ const inputs = rebuilds.of((tr) => {
   return after.some((h, i) => h.from !== tr.changes.mapPos(before[i].from, -1) || h.to !== tr.changes.mapPos(before[i].to, 1));
 });
 
-const decorated = [inputs, folds([mermaid, math, frontmatter, callouts, embeds, images, ...inline, ...html]), visible(marks)];
+const decorated = [inputs, folds([mermaid, tables, math, frontmatter, callouts, embeds, images, ...inline, ...html]), visible(marks)];
 
 export const blocks: Extension = [embedded, drawn, opened, decorated, clicks];
 export const nestedBlocks: Extension = [embedded, drawn, opened, decorated];

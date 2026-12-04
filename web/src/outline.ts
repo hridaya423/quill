@@ -1,9 +1,29 @@
 import { syntaxTree } from '@codemirror/language';
 import type { EditorState } from '@codemirror/state';
 import { EditorView, ViewPlugin, type ViewUpdate } from '@codemirror/view';
+import type { SyntaxNode } from '@lezer/common';
 import { still } from './bridge';
 
 type Heading = { from: number; level: number; title: string };
+
+const markup = /^(HeaderMark|EmphasisMark|CodeMark|StrikethroughMark|HighlightMark|WikiMark|WikiPipe|LinkMark|LinkTitle|LinkLabel|CommentMark|Comment|HTMLTag|BlockId)$/;
+
+function plain(state: EditorState, node: SyntaxNode, from: number, to: number): string {
+  let out = '';
+  let at = from;
+  for (let child = node.firstChild; child && child.from < to; child = child.nextSibling) {
+    if (child.from > at) out += state.sliceDoc(at, child.from);
+    const dropped =
+      markup.test(child.name) ||
+      (child.name === 'URL' && (node.name === 'Link' || node.name === 'Image')) ||
+      (child.name === 'WikiTarget' && !!node.getChild('WikiAlias'));
+    if (child.name === 'Escape') out += state.sliceDoc(child.from + 1, child.to);
+    else if (!dropped) out += plain(state, child, child.from, Math.min(child.to, to));
+    at = child.to;
+  }
+  if (to > at) out += state.sliceDoc(at, to);
+  return out;
+}
 
 function headings(state: EditorState): Heading[] {
   const tree = syntaxTree(state);
@@ -14,7 +34,7 @@ function headings(state: EditorState): Heading[] {
       const level = /^(?:ATX|Setext)Heading(\d)$/.exec(node.name)?.[1];
       if (!level) return;
       const line = state.doc.lineAt(node.from);
-      const title = line.text.replace(/^\s*#{1,6}\s*/, '').replace(/\s+#+\s*$/, '').trim();
+      const title = plain(state, node.node, node.from, Math.min(node.to, line.to)).replace(/\s+/g, ' ').trim();
       if (title) found.push({ from: line.from, level: Number(level), title });
       return false;
     },
@@ -32,11 +52,26 @@ export const outline = ViewPlugin.fromClass(
     current = -1;
     timer = 0;
     frame = 0;
+    queued = 0;
+    late = 0;
     dom = document.createElement('nav');
     ticks = document.createElement('div');
     card = document.createElement('div');
     locate = () => {
-      if (!this.frame) this.place();
+      if (this.frame || this.queued) return;
+      this.queued = requestAnimationFrame(() => {
+        this.settle();
+        if (!this.frame) this.measure();
+      });
+      this.late = window.setTimeout(() => {
+        this.settle();
+        if (!this.frame) this.mark(this.read());
+      }, 100);
+    };
+    settle = () => {
+      cancelAnimationFrame(this.queued);
+      clearTimeout(this.late);
+      this.queued = 0;
     };
     halt = () => {
       cancelAnimationFrame(this.frame);
@@ -101,10 +136,6 @@ export const outline = ViewPlugin.fromClass(
       this.view.requestMeasure({ key: this, read: () => this.read(), write: (index) => this.mark(index) });
     }
 
-    place() {
-      this.mark(this.read());
-    }
-
     read() {
       const { shown, view } = this;
       const s = view.scrollDOM;
@@ -129,7 +160,9 @@ export const outline = ViewPlugin.fromClass(
 
     jump(index: number) {
       const { view } = this;
-      const line = view.state.doc.lineAt(this.shown[index].from);
+      const heading = this.shown[index];
+      if (!heading || heading.from > view.state.doc.length) return;
+      const line = view.state.doc.lineAt(heading.from);
       view.dispatch({ selection: { anchor: line.to }, userEvent: 'select' });
       view.focus();
       this.mark(index);
@@ -140,16 +173,20 @@ export const outline = ViewPlugin.fromClass(
       }
       const s = view.scrollDOM;
       const start = performance.now();
-      const glide = () => {
-        const target = view.lineBlockAt(line.from).top + view.documentTop - s.getBoundingClientRect().top - 64;
+      let last = start;
+      const glide = (now: number) => {
+        const elapsed = Math.max(0, now - last);
+        last = Math.max(last, now);
+        const target = view.lineBlockAt(Math.min(line.from, view.state.doc.length)).top + view.documentTop - s.getBoundingClientRect().top - 64;
         const room = s.scrollHeight - s.clientHeight - s.scrollTop;
         const delta = Math.max(-s.scrollTop, Math.min(room, target));
-        if (Math.abs(delta) < 1 || performance.now() - start > 1500) {
+        if (Math.abs(delta) < 1 || now - start > 1500) {
           s.scrollTop += delta;
           this.frame = 0;
           return;
         }
-        s.scrollTop += delta * 0.2;
+        const eased = delta * (1 - Math.pow(0.8, elapsed / (1000 / 60)));
+        s.scrollTop += Math.abs(eased) < 1 ? Math.sign(delta) : eased;
         this.frame = requestAnimationFrame(glide);
       };
       this.frame = requestAnimationFrame(glide);
@@ -157,6 +194,7 @@ export const outline = ViewPlugin.fromClass(
 
     destroy() {
       clearTimeout(this.timer);
+      this.settle();
       this.halt();
       this.view.scrollDOM.removeEventListener('scroll', this.locate);
       this.view.scrollDOM.removeEventListener('wheel', this.halt);
