@@ -34,6 +34,9 @@ struct Tool {
              parameters: object(["notes": ["type": "array", "items": object([
                  "quote": ["type": "string"], "lens": ["type": "string", "enum": lenses], "note": ["type": "string"],
              ])]])),
+        Tool(name: "propose_file",
+             description: "Propose a new Markdown file, only when the request says you may. The writer sees it and decides whether to save it. relative_path ends in .md and is relative to the note's folder. content is the whole file.",
+             parameters: object(["relative_path": ["type": "string"], "content": ["type": "string"]])),
         Tool(name: "list_folder",
              description: "List a folder on the writer's Mac. The path is absolute or relative to their home folder.",
              parameters: object(["path": ["type": "string"]])),
@@ -58,12 +61,14 @@ struct ToolResult {
 final class Toolbox {
     private(set) var doc: String
     private let readable: [URL]
+    private let allowNewFiles: Bool
     private let events: @MainActor (AgentEvent) -> Void
     private var open: [Int: (name: String, scanner: ItemScanner, shown: Int)] = [:]
 
-    init(doc: String, readable: [URL], events: @escaping @MainActor (AgentEvent) -> Void) {
+    init(doc: String, readable: [URL], allowNewFiles: Bool = false, events: @escaping @MainActor (AgentEvent) -> Void) {
         self.doc = doc
         self.readable = readable
+        self.allowNewFiles = allowNewFiles
         self.events = events
     }
 
@@ -72,6 +77,7 @@ final class Toolbox {
         switch name {
         case "leave_notes": events(.activity("Reading closely"))
         case "edit_document": events(.activity("Editing"))
+        case "propose_file": events(.activity("Drafting a file"))
         default: break
         }
     }
@@ -110,6 +116,16 @@ final class Toolbox {
             }
             events(.notes(String(decoding: data, as: UTF8.self)))
             return ToolResult(result: "Noted.", again: false)
+        case "propose_file":
+            guard allowNewFiles else { return ToolResult(result: "Quill isn't taking new files for this request. Put it in your reply instead.", again: true) }
+            guard let asked = input["relative_path"] as? String, let content = input["content"] as? String else {
+                return ToolResult(result: "The file was malformed. Send it again.", again: true)
+            }
+            guard let path = safeRelativeMarkdownPath(asked) else {
+                return ToolResult(result: "Quill can't take \(asked). Give a relative path to a .md file, with no .. and no hidden folders.", again: true)
+            }
+            events(.proposedFile(relativePath: path, content: content))
+            return ToolResult(result: "Proposed \(path). The writer decides whether to save it.", again: true)
         case "read_file", "list_folder":
             let asked = input["path"] as? String ?? ""
             let url = located(asked)

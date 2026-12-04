@@ -44,12 +44,12 @@ final class AnthropicAgent: Agent {
         Tool.all.map { ["name": $0.name, "description": $0.description, "strict": true, "eager_input_streaming": true, "input_schema": $0.parameters] }
     }
 
-    func body(_ messages: [[String: Any]]) -> [String: Any] {
+    func body(_ messages: [[String: Any]], effort: Effort) -> [String: Any] {
         var body: [String: Any] = [
             "model": chosen,
             "max_tokens": 32000,
             "stream": true,
-            "output_config": ["effort": "low"],
+            "output_config": ["effort": effort.rawValue],
             "system": Tool.system,
             "tools": Self.tools,
             "messages": messages,
@@ -59,20 +59,24 @@ final class AnthropicAgent: Agent {
     }
 
     func send(_ prompt: String, file: URL?, base: String, links: [URL], events: @escaping @MainActor (AgentEvent) -> Void) async throws {
-        let work = Task { try await exchange(prompt, doc: base, events: events) }
+        try await send(prompt, file: file, base: base, links: links, effort: .low, allowNewFiles: false, events: events)
+    }
+
+    func send(_ prompt: String, file: URL?, base: String, links: [URL], effort: Effort, allowNewFiles: Bool, events: @escaping @MainActor (AgentEvent) -> Void) async throws {
+        let work = Task { try await exchange(prompt, doc: base, effort: effort, allowNewFiles: allowNewFiles, events: events) }
         live = work
         defer { if live == work { live = nil } }
         try await withTaskCancellationHandler { try await work.value } onCancel: { work.cancel() }
     }
 
-    private func exchange(_ prompt: String, doc: String, events: @escaping @MainActor (AgentEvent) -> Void) async throws {
+    private func exchange(_ prompt: String, doc: String, effort: Effort, allowNewFiles: Bool, events: @escaping @MainActor (AgentEvent) -> Void) async throws {
         guard let key = Keychain.apiKey else {
             throw AgentError(message: "Add your API key in Settings.", recovery: .settings)
         }
         var text = prompt
-        if let previous { text = "Earlier in this session:\n\(previous)\n\n" + text }
+        if let previous, !prompt.contains("\n</conversation>\n") { text = "Earlier in this session:\n\(previous)\n\n" + text }
         var messages: [[String: Any]] = [["role": "user", "content": text]]
-        let toolbox = Toolbox(doc: doc, readable: readable, events: events)
+        let toolbox = Toolbox(doc: doc, readable: readable, allowNewFiles: allowNewFiles, events: events)
         var reply = ""
         events(.activity("Thinking"))
         for _ in 0..<12 {
@@ -83,7 +87,7 @@ final class AnthropicAgent: Agent {
             request.setValue(key, forHTTPHeaderField: "x-api-key")
             request.setValue("2026-10-21", forHTTPHeaderField: "anthropic-version")
             if !chosen.contains("haiku") { request.setValue("server-side-fallback-2026-07-01", forHTTPHeaderField: "anthropic-beta") }
-            request.httpBody = try JSONSerialization.data(withJSONObject: body(messages))
+            request.httpBody = try JSONSerialization.data(withJSONObject: body(messages, effort: effort))
 
             let (bytes, response) = try await URLSession.shared.bytes(for: request)
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0

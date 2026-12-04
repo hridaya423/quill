@@ -73,25 +73,29 @@ final class ChatAgent: Agent {
     }
 
     func send(_ prompt: String, file: URL?, base: String, links: [URL], events: @escaping @MainActor (AgentEvent) -> Void) async throws {
-        let work = Task { try await exchange(prompt, doc: base, events: events) }
+        try await send(prompt, file: file, base: base, links: links, effort: .low, allowNewFiles: false, events: events)
+    }
+
+    func send(_ prompt: String, file: URL?, base: String, links: [URL], effort level: Effort, allowNewFiles: Bool, events: @escaping @MainActor (AgentEvent) -> Void) async throws {
+        let work = Task { try await exchange(prompt, doc: base, level: level, allowNewFiles: allowNewFiles, events: events) }
         live = work
         defer { if live == work { live = nil } }
         try await withTaskCancellationHandler { try await work.value } onCancel: { work.cancel() }
     }
 
-    private func exchange(_ prompt: String, doc: String, events: @escaping @MainActor (AgentEvent) -> Void) async throws {
+    private func exchange(_ prompt: String, doc: String, level: Effort, allowNewFiles: Bool, events: @escaping @MainActor (AgentEvent) -> Void) async throws {
         guard !base.isEmpty else { throw AgentError(message: "Add your API's URL in Settings.", recovery: .settings) }
         if models.isEmpty { try await prepare(cwd: URL(fileURLWithPath: NSHomeDirectory()), readable: readable) }
         guard let model = preferred else { throw AgentError(message: "The API didn't list any models. Check the URL and key.", recovery: .settings) }
         var text = prompt
-        if let previous { text = "Earlier in this session:\n\(previous)\n\n" + text }
+        if let previous, !prompt.contains("\n</conversation>\n") { text = "Earlier in this session:\n\(previous)\n\n" + text }
         var messages: [[String: Any]] = [["role": "system", "content": Tool.system], ["role": "user", "content": text]]
-        let toolbox = Toolbox(doc: doc, readable: readable, events: events)
+        let toolbox = Toolbox(doc: doc, readable: readable, allowNewFiles: allowNewFiles, events: events)
         var reply = ""
         events(.activity("Thinking"))
         for _ in 0..<12 {
             var body: [String: Any] = ["model": model, "stream": true, "messages": messages, "tools": Self.tools]
-            if effort { body["reasoning_effort"] = "low" }
+            if effort { body["reasoning_effort"] = level.rawValue }
             var request = request("/chat/completions")
             request.httpMethod = "POST"
             request.httpBody = try JSONSerialization.data(withJSONObject: body)
