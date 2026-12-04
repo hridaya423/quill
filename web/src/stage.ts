@@ -1,6 +1,7 @@
 import { ChangeSet, Prec, StateEffect, StateField, type Range } from '@codemirror/state';
 import { Decoration, EditorView, ViewPlugin, WidgetType, type ViewUpdate } from '@codemirror/view';
 import { local, post, still } from './bridge';
+import { textBox } from './layout';
 
 type Cut = { from: number; to: number };
 type Typed = { from: number; to: number; shown: number };
@@ -188,21 +189,29 @@ let sweeping = 0;
 
 function position(view: EditorView) {
   const el = presence;
-  const r = presented;
-  if (!el || !r) return;
+  if (!el || !presented) return;
   view.requestMeasure({
+    key: el,
     read: (v) => {
-      const a = v.coordsAtPos(r.from, 1) ?? v.coordsAtPos(r.from, -1);
-      const b = v.coordsAtPos(Math.max(r.from, r.to - 1), -1) ?? a;
-      const content = v.contentDOM.getBoundingClientRect();
-      const pad = parseFloat(getComputedStyle(v.contentDOM).paddingLeft) || 0;
-      return a && b ? { a, b, left: content.left + pad } : null;
+      if (!presented) return null;
+      const length = v.state.doc.length;
+      const from = Math.min(presented.from, length);
+      const to = Math.min(Math.max(presented.to, from), length);
+      const a = v.coordsAtPos(from, 1) ?? v.coordsAtPos(from, -1);
+      const b = v.coordsAtPos(Math.max(from, to - 1), -1) ?? a;
+      const box = textBox(v);
+      return a && b ? { a, b, left: box.left - box.bar - 1 } : null;
     },
     write: (m, v) => {
-      if (!m) return;
-      const at = local(v.scrollDOM, { left: m.left - 35, top: m.a.top + 4 });
-      el.style.transform = `translate(${Math.round(at.left)}px, ${Math.round(at.top)}px)`;
-      el.style.height = `${Math.max(m.b.bottom - m.a.top - 8, 16)}px`;
+      if (!m || presence !== el) return;
+      const at = local(v.scrollDOM, { left: m.left, top: m.a.top + 4 });
+      const height = Math.max(m.b.bottom - m.a.top - 8, 16);
+      el.style.transform = `translate(${Math.round(at.left)}px, ${Math.round(at.top)}px) scaleY(${height / 100})`;
+      el.style.borderRadius = `2px / ${200 / height}px`;
+      if (el.classList.contains('cm-presence-shown')) return;
+      el.getBoundingClientRect();
+      el.style.transition = '';
+      el.classList.add('cm-presence-shown');
     },
   });
 }
@@ -225,34 +234,37 @@ export function present(view: EditorView, r: { from: number; to: number } | null
   if (!presence) {
     presence = document.createElement('div');
     presence.className = 'cm-presence';
+    presence.style.transition = 'none';
     view.scrollDOM.appendChild(presence);
-    position(view);
-    presence.getBoundingClientRect();
-    presence.classList.add('cm-presence-shown');
-    return;
   }
   position(view);
 }
 
-export function sweep(view: EditorView) {
-  if (sweeping) return;
+function paragraphs(view: EditorView) {
   const doc = view.state.doc;
-  if (!doc.length) return;
   const box = view.scrollDOM.getBoundingClientRect();
-  const paragraphs: { from: number; to: number }[] = [];
+  const found: { from: number; to: number }[] = [];
   for (const block of view.viewportLineBlocks) {
     const top = block.top + view.documentTop;
     if (top + block.height < box.top || top > box.bottom) continue;
-    const line = doc.lineAt(block.from);
-    if (line.text.trim()) paragraphs.push({ from: line.from, to: line.to });
+    const line = doc.lineAt(Math.min(block.from, doc.length));
+    if (line.text.trim()) found.push({ from: line.from, to: line.to });
   }
-  if (!paragraphs.length) return;
+  return found;
+}
+
+export function sweep(view: EditorView) {
+  if (sweeping) return;
+  const first = paragraphs(view);
+  if (!first.length) return;
   let i = 0;
-  present(view, paragraphs[0]);
+  present(view, first[0]);
   if (still()) return;
   sweeping = window.setInterval(() => {
-    i = (i + 1) % paragraphs.length;
-    present(view, paragraphs[i], true);
+    const now = paragraphs(view);
+    if (!now.length) return;
+    i = (i + 1) % now.length;
+    present(view, now[i], true);
   }, 900);
 }
 

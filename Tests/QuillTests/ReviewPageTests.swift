@@ -45,7 +45,7 @@ import Testing
         })()
         """
 
-    @Test(arguments: [1030.0, 640.0, 1500.0])
+    @Test(arguments: [1030.0, 640.0, 1500.0, 420.0])
     func theOldWordsCardNeverCoversText(width: Double) async throws {
         let (page, window) = try await openPage(Self.doc)
         defer { window.close() }
@@ -58,6 +58,134 @@ import Testing
         try await still(page)
         try await Task.sleep(for: .milliseconds(150))
         #expect(try await js(page, Self.overlap) as? String == "clear")
+        #expect(try await js(page, Self.inside) as? String == "inside")
+    }
+
+    static let inside = """
+        (() => {
+          const s = quill.view.scrollDOM, edge = s.getBoundingClientRect().left + s.clientWidth;
+          const out = [...document.querySelectorAll('.cm-content, .cm-line, .cm-gloss, .cm-note-card')]
+            .filter((e) => !e.hidden && e.getBoundingClientRect().right > edge + 1).map((e) => e.className);
+          return s.scrollWidth > s.clientWidth + 1 ? 'scrolls ' + s.scrollWidth + ' ' + out : out.length ? 'outside ' + out : 'inside';
+        })()
+        """
+
+    static let apart = """
+        (() => {
+          const boxes = [...document.querySelectorAll('.cm-gloss, .cm-note-card')].filter((e) => !e.hidden).map((e) => e.getBoundingClientRect());
+          if (boxes.length !== 3) return 'found ' + boxes.length;
+          for (let i = 0; i < boxes.length; i++)
+            for (let j = i + 1; j < boxes.length; j++) {
+              const a = boxes[i], b = boxes[j];
+              if (a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top) return 'overlap';
+            }
+          return 'apart';
+        })()
+        """
+
+    @Test(arguments: [1100.0, 640.0, 420.0])
+    func marginNotesStayOnScreenAndClearOfTheCard(width: Double) async throws {
+        let (page, window) = try await openPage(Self.doc)
+        defer { window.close() }
+        window.setContentSize(NSSize(width: width, height: 900))
+        try await agent(page, "says what the draft is for", "names the reader")
+        let hunk = try #require(page.review.hunks.first)
+        page.focused = hunk.id
+        page.card(hunk)
+        let margin = notes(from: #"[{"quote": "wrap once or twice", "lens": "Clarity", "note": "Say how many lines."}, {"quote": "The first paragraph", "lens": "Voice", "note": "Open on the reader."}]"#, in: page.text) ?? []
+        page.notes(margin, active: nil, busy: false)
+        try await Task.sleep(for: .milliseconds(500))
+        try await still(page)
+        try await Task.sleep(for: .milliseconds(300))
+        try await until { (try? await js(page, Self.apart) as? String) == "apart" }
+        #expect(try await js(page, Self.apart) as? String == "apart")
+        #expect(try await js(page, Self.inside) as? String == "inside")
+        if width < 1000 {
+            #expect(try await js(page, Self.overlap) as? String == "clear")
+            #expect(try await js(page, Self.overlap.replacingOccurrences(of: "'.cm-gloss'", with: "'.cm-note-card'")) as? String == "clear")
+        }
+        await Snapshots.render(page, "notes-\(Int(width))", dark: false)
+        page.notes([], active: nil, busy: false)
+        try await until { (try? await js(page, "document.querySelectorAll('.cm-note-room, .cm-note-card').length") as? Int) == 0 }
+        #expect(try await js(page, "document.querySelectorAll('.cm-note-room').length") as? Int == 0)
+    }
+
+    @Test func theRailStaysClearOfTheChangeBarOnNarrowPages() async throws {
+        let (page, window) = try await openPage("# One\n\nfirst words\n\n## Two\n\nsecond words")
+        defer { window.close() }
+        for width in [420.0, 640.0, 820.0, 1030.0] {
+            window.setContentSize(NSSize(width: width, height: 700))
+            if page.review.isEmpty { try await agent(page, "second words", "other words") }
+            page.present(page.paragraph(at: page.buffer.range(of: "first").location))
+            try await Task.sleep(for: .milliseconds(200))
+            try await still(page)
+            try await Task.sleep(for: .milliseconds(100))
+            let gap = try await js(page, """
+                (() => {
+                  const ticks = Math.max(...[...document.querySelectorAll('.cm-rail-tick')].map((t) => t.getBoundingClientRect().right));
+                  const line = document.querySelector('.cm-hunk-line');
+                  const bar = line.getBoundingClientRect().left + parseFloat(getComputedStyle(line, '::after').left);
+                  return Math.min(bar, document.querySelector('.cm-presence').getBoundingClientRect().left) - ticks;
+                })()
+                """) as? Double ?? -1
+            #expect(gap >= 0, "width \(width) gap \(gap)")
+        }
+    }
+
+    @Test func aCardForAnEditInsideATableSitsBelowTheWholeTable() async throws {
+        let (page, window) = try await openPage("Intro.\n\n| Task | Owner |\n|---|---|\n| draft | Sam |\n| cut | Lee |\n\nAfter the table.\n")
+        defer { window.close() }
+        window.setContentSize(NSSize(width: 640, height: 800))
+        try await agent(page, "draft", "outline")
+        let hunk = try #require(page.review.hunks.first)
+        page.focused = hunk.id
+        page.card(hunk)
+        try await Task.sleep(for: .milliseconds(200))
+        try await still(page)
+        try await Task.sleep(for: .milliseconds(200))
+        let placed = """
+            (() => {
+              quill.view.measure();
+              const card = document.querySelector('.cm-gloss:not([hidden])'), table = document.querySelector('.cm-table.cm-table-changed');
+              if (!card || !table) return 'missing';
+              const c = card.getBoundingClientRect(), t = table.getBoundingClientRect();
+              const after = [...document.querySelectorAll('.cm-line')].find((l) => l.textContent.startsWith('After')).getBoundingClientRect();
+              return c.top >= t.bottom - 1 && c.bottom <= after.top + 1 ? 'between' : [t.bottom, c.top, c.bottom, after.top].join();
+            })()
+            """
+        try await until { (try? await js(page, placed) as? String) == "between" }
+        #expect(try await js(page, placed) as? String == "between")
+    }
+
+    @Test func aSecondVersionAppearsOnACardAlreadyShown() async throws {
+        let (page, window) = try await openPage(Self.doc)
+        defer { window.close() }
+        try await agent(page, "says what the draft is for", "names the reader")
+        let hunk = try #require(page.review.hunks.first)
+        page.focused = hunk.id
+        page.card(hunk)
+        try await until { (try? await js(page, "quill.view.measure(), !!document.querySelector('.cm-gloss:not([hidden])')") as? Bool) == true }
+        page.offer([(hunk.range, [Version(by: "Codex", text: "names the reader"), Version(by: "Claude Code", text: "says for whom")])])
+        page.card(try #require(page.review.hunks.first))
+        let names = "[...document.querySelectorAll('.cm-gloss-versions button')].map((b) => b.textContent).join()"
+        try await until { (try? await js(page, names) as? String) == "Codex,Claude Code" }
+        #expect(try await js(page, names) as? String == "Codex,Claude Code")
+        #expect(try await js(page, "document.querySelectorAll('.cm-gloss').length") as? Int == 1)
+    }
+
+    @Test func aCardForAnUndrawnLineStaysHidden() async throws {
+        let long = (1...600).map { "Paragraph \($0) of a long draft." }.joined(separator: "\n\n")
+        let (page, window) = try await openPage(long)
+        defer { window.close() }
+        let at = page.buffer.range(of: "Paragraph 590 ").location
+        _ = try await js(page, "quill.card({ id: 1, from: \(at), to: \(at + 9), old: 'x', flags: [], by: null, versions: [], shown: 0 }, 0); quill.notes([{ id: 2, from: \(at), to: \(at + 9), lens: null, note: 'n' }], null, false, 0)")
+        let hidden = "quill.view.measure(), [...document.querySelectorAll('.cm-gloss, .cm-note-card')].map((e) => e.hidden).join()"
+        try await still(page)
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(try await js(page, hidden) as? String == "true,true")
+        page.reveal(NSRange(location: at, length: 9))
+        try await until { (try? await js(page, hidden) as? String) == "false,false" }
+        #expect(try await js(page, hidden) as? String == "false,false")
     }
 
     @Test func hoveringAChangeLeavesTheColumnWhereItIs() async throws {
